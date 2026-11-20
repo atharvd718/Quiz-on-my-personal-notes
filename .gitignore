@@ -1,0 +1,15 @@
+# Dependencies
+node_modules
+dist
+dist-ssr
+
+# Environment Variables and Secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Editor & OS files
+.vscode
+.DS_Store
+*.log

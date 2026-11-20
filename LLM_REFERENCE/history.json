@@ -1,0 +1,68 @@
+[
+  {
+    "id": "EVT-20261115-02",
+    "timestamp": "2026-11-15T10:45:00Z",
+    "feature": "Self-Updating LLM Reference & One-Click Context System",
+    "author": "Atharv & Antigravity AI Engine",
+    "filesModified": [
+      "components/llm-reference/LLMReferenceCenter.tsx",
+      "lib/llm-reference/validate.ts",
+      "lib/llm-reference/bundle.ts",
+      "lib/llm-reference/git.ts",
+      "app/api/llm-reference/route.ts",
+      "app/api/llm-reference/bundle/route.ts",
+      "app/api/llm-reference/validate/route.ts",
+      "app/api/llm-reference/sync/route.ts",
+      "app/api/llm-reference/push/route.ts",
+      "scripts/validate-llm-reference.ts",
+      "components/navigation/GlobalNavigation.tsx",
+      "components/layout/Header.tsx",
+      "app/page.tsx",
+      "AGENTS.md",
+      "LLM_REFERENCE/08_AGENT_RULES.md",
+      "LLM_REFERENCE/manifest.json",
+      "LLM_REFERENCE/history.json"
+    ],
+    "technicalChanges": "Implemented in-app LLM Reference Center with prominent One-Click Copy All Context button, automated bundle compiler with clipboard and download fallbacks, multi-point validation engine, Git status & push bridge, and strict agent development rule in repository constitution.",
+    "architecturalDecisions": "ADR-011: Integrated In-App LLM Reference Center and One-Click Context Bundler with Client/Server Dual Validation and Git Synchronization.",
+    "reason": "Allows any external AI coding agent or LLM (ChatGPT, Claude, Gemini, Cursor) to instantly receive 100% accurate, complete project architecture and instructions without manual re-explanation.",
+    "relatedDocuments": [
+      "LLM_REFERENCE/00_START_HERE.md",
+      "LLM_REFERENCE/01_PROJECT_OVERVIEW.md",
+      "LLM_REFERENCE/03_APPLICATION_ARCHITECTURE.md",
+      "LLM_REFERENCE/06_FEATURES_AND_MODULES.md",
+      "LLM_REFERENCE/08_AGENT_RULES.md",
+      "LLM_REFERENCE/09_ENGINE_WORKFLOW.md",
+      "LLM_REFERENCE/10_ARCHITECTURAL_DECISIONS.md",
+      "LLM_REFERENCE/15_CHANGELOG.md"
+    ]
+  },
+  {
+    "id": "EVT-20261115-01",
+    "timestamp": "2026-11-15T10:30:00Z",
+    "feature": "Centralized Portable LLM Reference Library Creation",
+    "author": "Atharv & Antigravity AI Engine",
+    "filesModified": [
+      "LLM_REFERENCE/00_START_HERE.md",
+      "LLM_REFERENCE/01_PROJECT_OVERVIEW.md",
+      "LLM_REFERENCE/02_PRODUCT_VISION.md",
+      "LLM_REFERENCE/03_APPLICATION_ARCHITECTURE.md",
+      "LLM_REFERENCE/04_DESIGN_SYSTEM.md",
+      "LLM_REFERENCE/05_MOBILE_FIRST_RESPONSIVE_RULES.md",
+      "LLM_REFERENCE/06_FEATURES_AND_MODULES.md",
+      "LLM_REFERENCE/07_DATA_AND_STATE_MANAGEMENT.md",
+      "LLM_REFERENCE/08_AGENT_RULES.md",
+      "LLM_REFERENCE/09_ENGINE_WORKFLOW.md",
+      "LLM_REFERENCE/10_ARCHITECTURAL_DECISIONS.md",
+      "LLM_REFERENCE/11_CONSTRAINTS_AND_INVARIANTS.md",
+      "LLM_REFERENCE/12_CURRENT_PROJECT_STATUS.md",
+      "LLM_REFERENCE/13_ROADMAP_AND_PENDING_WORK.md",
+      "LLM_REFERENCE/14_KNOWN_ISSUES.md",
+      "LLM_REFERENCE/15_CHANGELOG.md"
+    ],
+    "technicalChanges": "Extracted and synthesized repository knowledge into 16 portable Markdown reference documents. Created portable copies of AGENTS.md and ENGINE.md while preserving root originals.",
+    "architecturalDecisions": "Separated portable technical documentation package from application source code without leaking secrets.",
+    "reason": "Created a single portable knowledge folder for external LLMs to understand the repository without repeated prompt engineering.",
+    "relatedDocuments": ["all"]
+  }
+]

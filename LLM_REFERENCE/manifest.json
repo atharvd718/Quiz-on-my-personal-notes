@@ -1,0 +1,242 @@
+{
+  "manifestVersion": "1.0.0",
+  "lastSynchronized": "2026-11-15T10:45:57.900Z",
+  "project": {
+    "name": "Revision Brain Map",
+    "codename": "DS Arena",
+    "author": "Atharv",
+    "repository": "atharvd718/revision-brain-map",
+    "branch": "master"
+  },
+  "documents": [
+    {
+      "id": "00",
+      "filename": "00_START_HERE.md",
+      "path": "LLM_REFERENCE/00_START_HERE.md",
+      "title": "Master Project Entry Point & Knowledge Manifest",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "all"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "01",
+      "filename": "01_PROJECT_OVERVIEW.md",
+      "path": "LLM_REFERENCE/01_PROJECT_OVERVIEW.md",
+      "title": "Executive Summary & Project Overview",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "home",
+        "boards",
+        "navigation"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "02",
+      "filename": "02_PRODUCT_VISION.md",
+      "path": "LLM_REFERENCE/02_PRODUCT_VISION.md",
+      "title": "Product Vision, Cognitive Framework & Pedagogical Voice",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "perfect-revision",
+        "ds-arena",
+        "content"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "03",
+      "filename": "03_APPLICATION_ARCHITECTURE.md",
+      "path": "LLM_REFERENCE/03_APPLICATION_ARCHITECTURE.md",
+      "title": "System Architecture & Technical Blueprint",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "app",
+        "proxy.ts",
+        "lib",
+        "domains"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "04",
+      "filename": "04_DESIGN_SYSTEM.md",
+      "path": "LLM_REFERENCE/04_DESIGN_SYSTEM.md",
+      "title": "Design System, Tokens & Visual Aesthetics",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "app/globals.css",
+        "components",
+        "layout"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "05",
+      "filename": "05_MOBILE_FIRST_RESPONSIVE_RULES.md",
+      "path": "LLM_REFERENCE/05_MOBILE_FIRST_RESPONSIVE_RULES.md",
+      "title": "Mobile-First Design & Ergonomics",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "components/navigation",
+        "components/detail"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "06",
+      "filename": "06_FEATURES_AND_MODULES.md",
+      "path": "LLM_REFERENCE/06_FEATURES_AND_MODULES.md",
+      "title": "Functional Modules & Component Catalog",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "components/*",
+        "domains/*"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "07",
+      "filename": "07_DATA_AND_STATE_MANAGEMENT.md",
+      "path": "LLM_REFERENCE/07_DATA_AND_STATE_MANAGEMENT.md",
+      "title": "Data Models, State & Persistence",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "data/tree.json",
+        "lib/schema.ts",
+        "lib/supabase/sync.ts"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "08",
+      "filename": "08_AGENT_RULES.md",
+      "path": "LLM_REFERENCE/08_AGENT_RULES.md",
+      "title": "Portable Repository Constitution & Agent Rulebook",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "AGENTS.md",
+        "governance"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "09",
+      "filename": "09_ENGINE_WORKFLOW.md",
+      "path": "LLM_REFERENCE/09_ENGINE_WORKFLOW.md",
+      "title": "Portable AI Coding Execution Engine",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "ENGINE.md",
+        "workflow"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "10",
+      "filename": "10_ARCHITECTURAL_DECISIONS.md",
+      "path": "LLM_REFERENCE/10_ARCHITECTURAL_DECISIONS.md",
+      "title": "Architectural Decision Records (ADRs)",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "architecture",
+        "adr"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "11",
+      "filename": "11_CONSTRAINTS_AND_INVARIANTS.md",
+      "path": "LLM_REFERENCE/11_CONSTRAINTS_AND_INVARIANTS.md",
+      "title": "Constraints & Non-Negotiable Invariants",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "invariants",
+        "rules"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "12",
+      "filename": "12_CURRENT_PROJECT_STATUS.md",
+      "path": "LLM_REFERENCE/12_CURRENT_PROJECT_STATUS.md",
+      "title": "Real-Time Development Status & Health Audit",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "status",
+        "metrics"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "13",
+      "filename": "13_ROADMAP_AND_PENDING_WORK.md",
+      "path": "LLM_REFERENCE/13_ROADMAP_AND_PENDING_WORK.md",
+      "title": "Engineering Roadmap & Future Milestones",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "roadmap",
+        "backlog"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "14",
+      "filename": "14_KNOWN_ISSUES.md",
+      "path": "LLM_REFERENCE/14_KNOWN_ISSUES.md",
+      "title": "Forensic Defect Analysis, Limitations & Workarounds",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "qa",
+        "issues"
+      ],
+      "status": "verified"
+    },
+    {
+      "id": "15",
+      "filename": "15_CHANGELOG.md",
+      "path": "LLM_REFERENCE/15_CHANGELOG.md",
+      "title": "Historical Evolution & Milestone Changelog",
+      "category": "A",
+      "version": "1.0.0",
+      "lastUpdated": "2026-11-15",
+      "relatedModules": [
+        "changelog",
+        "history"
+      ],
+      "status": "verified"
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --canvas: #F9F7F4;
+    --surface: #F2ECE1;
+    --surface-hover: #ECE3D4;
+    --surface-subtle: #EBE4D5;
+    --ink: #1A1917;
+    --ink-muted: #5C5852;
+    --ink-faint: #8E8980;
+    --border: #DCD5C7;
+    --border-strong: #1A1917;
+    
+    --accent-terracotta: #C84B31;
+    --accent-terracotta-light: #F8EBE8;
+    --accent-forest: #2D5A27;
+    --accent-forest-light: #EBF3EA;
+    --accent-sapphire: #1D5C8A;
+    --accent-sapphire-light: #E9F1F7;
+    --accent-plum: #674375;
+    --accent-plum-light: #F4EEF7;
+    
+    --shadow-hard: 2px 2px 0px #1A1917;
+    --shadow-hard-sm: 1px 1px 0px #1A1917;
+    --shadow-hard-lg: 3px 3px 0px #1A1917;
+  }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100dvh;
+  }
+}
+
+.font-serif {
+  font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-feature-settings: 'tnum' 1;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile archival styling */
+.hard-shadow {
+  box-shadow: 2px 2px 0px #1A1917;
+}
+
+.hard-shadow-sm {
+  box-shadow: 1px 1px 0px #1A1917;
+}
+
+.hard-shadow-lg {
+  box-shadow: 3px 3px 0px #1A1917;
+}
+
+.touch-press {
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.touch-press:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px #1A1917 !important;
+}
+
+/* Archival Paper Texture Pattern */
+.archival-pattern {
+  background-color: #F9F7F4;
+  background-image: radial-gradient(#1A1917 0.4px, transparent 0.4px);
+  background-size: 16px 16px;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F2ECE1;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #DCD5C7;
+  border-radius: 3px;
+  border: 1px solid #C8C0AF;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #5C5852;
+}
