@@ -68,3 +68,12 @@ npm run dev
 npm run build
 npm run preview
 ```
+
+---
+
+## 🛡️ Data Safety & Backups
+
+See [BACKUP_RESTORE.md](./BACKUP_RESTORE.md) for the complete inventory of `localStorage` keys, IndexedDB audio storage (`QuizOnNotes_AudioDB`), SHA-256 backup verification, pre-restore undo snapshots, and emergency recovery steps.
+
+> **Note:** IndexedDB voice audio blobs are not embedded in JSON, CSV, or Markdown exports.
+

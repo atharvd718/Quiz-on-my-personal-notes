@@ -1,15 +1,28 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 import { BookOpen, Search, Copy, Trash2, Mic } from 'lucide-react';
 import { RecallKeep, SemanticTag, QuizDeck } from '../types/quiz';
-import { getStoredKeeps, deleteKeep, formatKeepsAsMarkdown, getAudioBlob } from '../services/storageService';
+import {
+  getStoredKeeps,
+  saveKeep,
+  deleteKeep,
+  deleteAudioBlob,
+  formatKeepsAsMarkdown,
+  getAudioBlob,
+  isEphemeralBlobUrl,
+} from '../services/storageService';
+import { ToastOptions } from './Toast';
 
 interface KeepsVaultProps {
   decks: QuizDeck[];
   onSelectDeck: (deck: QuizDeck) => void;
-  onShowToast: (text: string, type: 'success' | 'error' | 'info') => void;
+  onShowToast: (text: string, type: 'success' | 'error' | 'info', options?: ToastOptions) => void;
   focusedKeepId?: string | null;
   onClearFocusedKeep?: () => void;
 }
+
+const UNDO_WINDOW_MS = 6000;
+// Module-scoped so Undo still cancels permanent audio deletion across tab switches
+const pendingAudioDeletes = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const KeepsVault: React.FC<KeepsVaultProps> = ({
   onShowToast,
@@ -18,19 +31,36 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
 }) => {
   const [keeps, setKeeps] = useState<RecallKeep[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [selectedTag, setSelectedTag] = useState<SemanticTag | 'ALL'>('ALL');
   const [audioUrlMap, setAudioUrlMap] = useState<Record<string, string>>({});
   const [highlightedKeepId, setHighlightedKeepId] = useState<string | null>(null);
   const keepCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const createdUrlsRef = useRef<Record<string, string>>({});
+  const isMountedRef = useRef(true);
+
+  const revokeUrlForKeep = (keepId: string) => {
+    const existing = createdUrlsRef.current[keepId];
+    if (existing) {
+      URL.revokeObjectURL(existing);
+      delete createdUrlsRef.current[keepId];
+    }
+  };
 
   useEffect(() => {
+    isMountedRef.current = true;
     loadKeeps();
+
+    return () => {
+      isMountedRef.current = false;
+      Object.values(createdUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
+      createdUrlsRef.current = {};
+    };
   }, []);
 
   useEffect(() => {
     if (!focusedKeepId) return;
 
-    // Ensure the targeted keep is visible regardless of prior filters
     setSearchTerm('');
     setSelectedTag('ALL');
     setHighlightedKeepId(focusedKeepId);
@@ -58,46 +88,107 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
     const list = getStoredKeeps();
     setKeeps(list);
 
-    // Resolve audio URLs for any items with audioBlobId
-    list.forEach(async (keep) => {
-      if (!keep.audioDataUrl && keep.audioBlobId) {
-        const blob = await getAudioBlob(keep.audioBlobId);
-        if (blob) {
-          const url = URL.createObjectURL(blob);
-          setAudioUrlMap((prev) => ({ ...prev, [keep.id]: url }));
-        }
+    const activeIds = new Set(list.map((k) => k.id));
+    Object.keys(createdUrlsRef.current).forEach((id) => {
+      if (!activeIds.has(id)) {
+        revokeUrlForKeep(id);
       }
+    });
+
+    // Always prefer loading audio blob from IndexedDB when audioBlobId is present
+    list.forEach(async (keep) => {
+      if (!keep.audioBlobId) return;
+      if (createdUrlsRef.current[keep.id]) return;
+
+      const blob = await getAudioBlob(keep.audioBlobId);
+      if (!blob) return;
+
+      if (!isMountedRef.current) return;
+      if (createdUrlsRef.current[keep.id]) return;
+
+      const url = URL.createObjectURL(blob);
+      createdUrlsRef.current[keep.id] = url;
+      setAudioUrlMap((prev) => ({ ...prev, [keep.id]: url }));
     });
   };
 
-  const handleDeleteKeep = (id: string, e: React.MouseEvent) => {
+  const handleDeleteKeep = (keep: RecallKeep, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm('Delete this keep from your vault?')) {
-      deleteKeep(id);
-      loadKeeps();
-      onShowToast('Keep deleted from vault.', 'info');
+
+    // Defer permanent audio deletion so Undo preserves the recording
+    const res = deleteKeep(keep.id, { deleteAudio: false });
+    if (!res.ok) {
+      onShowToast(res.error || 'Could not delete keep.', 'error');
+      return;
     }
+
+    revokeUrlForKeep(keep.id);
+    setAudioUrlMap((prev) => {
+      if (!(keep.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[keep.id];
+      return next;
+    });
+    setKeeps(getStoredKeeps());
+
+    if (keep.audioBlobId) {
+      const existingTimer = pendingAudioDeletes.get(keep.id);
+      if (existingTimer) clearTimeout(existingTimer);
+      const blobId = keep.audioBlobId;
+      const timer = setTimeout(() => {
+        pendingAudioDeletes.delete(keep.id);
+        void deleteAudioBlob(blobId);
+      }, UNDO_WINDOW_MS + 500);
+      pendingAudioDeletes.set(keep.id, timer);
+    }
+
+    onShowToast('Keep deleted from vault.', 'info', {
+      durationMs: UNDO_WINDOW_MS,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const timer = pendingAudioDeletes.get(keep.id);
+          if (timer) {
+            clearTimeout(timer);
+            pendingAudioDeletes.delete(keep.id);
+          }
+          const restoreRes = saveKeep(keep);
+          if (!restoreRes.ok) {
+            onShowToast(restoreRes.error || 'Could not restore keep.', 'error');
+            return;
+          }
+          if (isMountedRef.current) {
+            loadKeeps();
+          }
+          onShowToast('Keep restored!', 'success');
+        },
+      },
+    });
   };
+
+  const filteredKeeps = useMemo(() => {
+    const q = deferredSearchTerm.trim().toLowerCase();
+    return keeps.filter((keep) => {
+      const matchesTag = selectedTag === 'ALL' || keep.tag === selectedTag;
+      if (!matchesTag) return false;
+      if (!q) return true;
+      return (
+        keep.transcriptText.toLowerCase().includes(q) ||
+        keep.questionText.toLowerCase().includes(q) ||
+        keep.deckTitle.toLowerCase().includes(q)
+      );
+    });
+  }, [keeps, selectedTag, deferredSearchTerm]);
 
   const handleCopyAll = async () => {
     const md = formatKeepsAsMarkdown(filteredKeeps);
     try {
       await navigator.clipboard.writeText(md);
       onShowToast('Copied filtered keeps as Markdown for Notion!', 'success');
-    } catch (e) {
+    } catch {
       onShowToast('Could not copy', 'error');
     }
   };
-
-  const filteredKeeps = keeps.filter((keep) => {
-    const matchesTag = selectedTag === 'ALL' || keep.tag === selectedTag;
-    const matchesSearch =
-      searchTerm.trim() === '' ||
-      keep.transcriptText.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      keep.questionText.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      keep.deckTitle.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesTag && matchesSearch;
-  });
 
   const getTagBadgeClasses = (tag: SemanticTag) => {
     switch (tag) {
@@ -132,6 +223,7 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={handleCopyAll}
             disabled={filteredKeeps.length === 0}
             className="px-3.5 py-2 bg-[var(--ink)] text-[var(--on-accent)] rounded-md text-xs font-mono font-medium hard-shadow touch-press disabled:opacity-50 flex items-center gap-1.5 shrink-0"
@@ -143,7 +235,6 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
 
         {/* Search & Tag Filter Bar */}
         <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[var(--border)]">
-          {/* Search Bar */}
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-[var(--ink-muted)]" />
             <input
@@ -155,11 +246,11 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
             />
           </div>
 
-          {/* Tag Filter Pills */}
           <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
             {(['ALL', 'TRICK', 'IMP', 'DEF', 'CONCEPT'] as const).map((tag) => (
               <button
                 key={tag}
+                type="button"
                 onClick={() => setSelectedTag(tag)}
                 className={`px-2.5 py-1.5 rounded-md text-xs font-mono font-medium border transition-all whitespace-nowrap ${
                   selectedTag === tag
@@ -194,7 +285,11 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
         ) : (
           <div className="space-y-3">
             {filteredKeeps.map((keep) => {
-              const audioSrc = keep.audioDataUrl || audioUrlMap[keep.id];
+              // Prefer IndexedDB blob URL; treat persisted blob: URLs as stale/invalid
+              const safeInlineUrl = !isEphemeralBlobUrl(keep.audioDataUrl)
+                ? keep.audioDataUrl
+                : undefined;
+              const audioSrc = audioUrlMap[keep.id] || safeInlineUrl;
               const isHighlighted = highlightedKeepId === keep.id;
               return (
                 <div
@@ -208,7 +303,6 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
                       : 'border-[var(--border)]'
                   }`}
                 >
-                  {/* Top metadata */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
@@ -227,20 +321,20 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
                     </div>
 
                     <button
-                      onClick={(e) => handleDeleteKeep(keep.id, e)}
+                      type="button"
+                      onClick={(e) => handleDeleteKeep(keep, e)}
                       title="Delete keep"
+                      aria-label="Delete keep"
                       className="p-1 text-[var(--ink-faint)] hover:text-[var(--accent-terracotta)] rounded touch-press"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  {/* Question reference */}
                   <p className="text-xs font-serif text-[var(--ink-muted)] italic border-l-2 border-[var(--border)] pl-2.5">
                     "Q{keep.questionId}: {keep.questionText}"
                   </p>
 
-                  {/* Spoken Keep Card */}
                   <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-sans text-[var(--ink)] leading-relaxed">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--accent-forest)] font-bold block mb-1">
                       {keep.phase === 'during_pause'
@@ -251,7 +345,6 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
                     <p className="font-medium">{keep.transcriptText}</p>
                   </div>
 
-                  {/* Audio Player */}
                   {audioSrc && (
                     <div className="pt-1">
                       <audio src={audioSrc} controls className="w-full h-8" />

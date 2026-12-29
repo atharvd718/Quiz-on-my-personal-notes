@@ -13,7 +13,7 @@ export interface ParseResult {
  * - Strips leading / trailing conversational chatter
  * - Cleans common JSON syntax issues like trailing commas
  */
-function extractJSONString(rawInput: string): string {
+export function extractJSONString(rawInput: string): string {
   let cleaned = rawInput.trim();
 
   // Strip code fences if present

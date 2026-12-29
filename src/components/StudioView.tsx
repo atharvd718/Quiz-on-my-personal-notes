@@ -5,12 +5,13 @@ import { parseQuizPayload } from '../utils/parseQuizPayload';
 import { generateQuizFromRawNotes } from '../services/geminiService';
 import { SAMPLE_DECKS, SAMPLE_RAW_NOTES } from '../data/sampleDecks';
 import { saveDeck, deleteDeck } from '../services/storageService';
+import { ToastOptions } from './Toast';
 
 interface StudioViewProps {
   decks: QuizDeck[];
   onSelectDeck: (deck: QuizDeck) => void;
   onRefreshDecks: () => void;
-  onShowToast: (text: string, type: 'success' | 'error' | 'info') => void;
+  onShowToast: (text: string, type: 'success' | 'error' | 'info', options?: ToastOptions) => void;
   requestedSubTab?: { tab: 'paste' | 'direct_ai'; nonce: number } | null;
 }
 
@@ -62,7 +63,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     try {
       await navigator.clipboard.writeText(MASTER_PROMPT_TEMPLATE);
       onShowToast('Master System Prompt copied to clipboard!', 'success');
-    } catch (e) {
+    } catch {
       onShowToast('Could not copy automatically. Please copy manually.', 'error');
     }
   };
@@ -81,14 +82,24 @@ export const StudioView: React.FC<StudioViewProps> = ({
       setParseWarnings(result.warnings);
     }
 
-    saveDeck(result.deck);
+    const saveRes = saveDeck(result.deck);
+    if (!saveRes.ok) {
+      setParseError(saveRes.error || 'Could not save deck to local storage.');
+      onShowToast(saveRes.error || 'Could not save deck to local storage.', 'error');
+      return;
+    }
+
     onRefreshDecks();
     onShowToast(`"${result.deck.title}" loaded successfully!`, 'success');
     onSelectDeck(result.deck);
   };
 
   const handleLoadSampleDeck = (sample: QuizDeck) => {
-    saveDeck(sample);
+    const saveRes = saveDeck(sample);
+    if (!saveRes.ok) {
+      onShowToast(saveRes.error || 'Could not save sample deck.', 'error');
+      return;
+    }
     onRefreshDecks();
     onShowToast(`Loaded "${sample.title}"!`, 'info');
     onSelectDeck(sample);
@@ -105,7 +116,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
     try {
       const generatedDeck = await generateQuizFromRawNotes(rawNotesInput, questionCount);
-      saveDeck(generatedDeck);
+      const saveRes = saveDeck(generatedDeck);
+      if (!saveRes.ok) {
+        setGenerationError(saveRes.error || 'Quiz generated, but failed to persist locally.');
+        onShowToast(saveRes.error || 'Quiz generated, but failed to persist locally.', 'error');
+        return;
+      }
       onRefreshDecks();
       onShowToast(`Quiz "${generatedDeck.title}" generated successfully!`, 'success');
       onSelectDeck(generatedDeck);
@@ -117,13 +133,29 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   };
 
-  const handleDeleteDeck = (deckId: string, title: string, e: React.MouseEvent) => {
+  const handleDeleteDeck = (deck: QuizDeck, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm(`Delete deck "${title}"?`)) {
-      deleteDeck(deckId);
-      onRefreshDecks();
-      onShowToast(`Deleted "${title}".`, 'info');
+    const res = deleteDeck(deck.id);
+    if (!res.ok) {
+      onShowToast(res.error || 'Could not delete deck.', 'error');
+      return;
     }
+    onRefreshDecks();
+    onShowToast(`Deleted "${deck.title}".`, 'info', {
+      durationMs: 6000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const restoreRes = saveDeck(deck);
+          if (!restoreRes.ok) {
+            onShowToast(restoreRes.error || 'Could not restore deck.', 'error');
+            return;
+          }
+          onRefreshDecks();
+          onShowToast(`Restored "${deck.title}"!`, 'success');
+        },
+      },
+    });
   };
 
   return (
@@ -410,7 +442,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 <div className="flex items-center gap-1 shrink-0">
                   {deck.isCustom && (
                     <button
-                      onClick={(e) => handleDeleteDeck(deck.id, deck.title, e)}
+                      onClick={(e) => handleDeleteDeck(deck, e)}
                       title="Delete deck"
                       className="p-1.5 text-[var(--ink-faint)] hover:text-[var(--accent-terracotta)] rounded hover:bg-[var(--accent-terracotta-light)] touch-press"
                     >

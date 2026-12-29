@@ -1,6 +1,9 @@
-import { AISynthesis, QuizDeck, QuizQuestion, RecallKeep, SessionReport } from '../types/quiz';
+import { AISynthesis, QuizDeck, RecallKeep, SessionReport } from '../types/quiz';
 import { getApiKeyOverride } from './storageService';
-import { parseQuizPayload } from '../utils/parseQuizPayload';
+import { extractJSONString, parseQuizPayload } from '../utils/parseQuizPayload';
+
+const REQUEST_TIMEOUT_MS = 25000;
+const NON_RETRYABLE_STATUSES = new Set([400, 401, 403]);
 
 const SYSTEM_INSTRUCTION_QUIZ = `You are an expert cognitive learning architect and technical quiz generator.
 Your objective: Convert the user's personal study notes into a rigorous, active-recall multiple-choice quiz.
@@ -41,7 +44,8 @@ function getApiKey(): string {
 }
 
 /**
- * Direct REST invocation of Gemini 2.5 Flash with fallback to 1.5 Flash.
+ * Direct REST invocation of Gemini 2.5 Flash with fallback models,
+ * 25s AbortController timeout, header auth, and fast-fail on 400/401/403.
  */
 async function callGeminiREST(
   prompt: string,
@@ -55,16 +59,17 @@ async function callGeminiREST(
     );
   }
 
-  // Primary model and fallback
   const models = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.0-flash'];
-
-  let lastError: any = null;
+  let lastError: Error | null = null;
 
   for (const model of models) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-      const payload: any = {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+      const payload: Record<string, unknown> = {
         contents: [
           {
             role: 'user',
@@ -74,6 +79,7 @@ async function callGeminiREST(
         generationConfig: {
           temperature: 0.2,
           topP: 0.95,
+          ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
         },
       };
 
@@ -83,23 +89,25 @@ async function callGeminiREST(
         };
       }
 
-      if (jsonMode) {
-        payload.generationConfig.responseMimeType = 'application/json';
-      }
-
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
         const errorBody = await res.text();
         console.warn(`Model ${model} returned ${res.status}:`, errorBody);
-        lastError = new Error(`Gemini API (${model}) failed: ${res.status} - ${errorBody}`);
-        continue; // Try fallback model
+        const err = new Error(`Gemini API (${model}) failed: ${res.status} - ${errorBody}`);
+        if (NON_RETRYABLE_STATUSES.has(res.status)) {
+          throw err;
+        }
+        lastError = err;
+        continue;
       }
 
       const data = await res.json();
@@ -109,9 +117,22 @@ async function callGeminiREST(
       }
 
       return textOutput;
-    } catch (err: any) {
-      console.warn(`Attempt with ${model} failed:`, err);
-      lastError = err;
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message.startsWith('Gemini API (')) {
+        const statusMatch = err.message.match(/failed: (\d{3})\b/);
+        if (statusMatch && NON_RETRYABLE_STATUSES.has(Number(statusMatch[1]))) {
+          throw err;
+        }
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        lastError = new Error(`Gemini API (${model}) timed out after ${REQUEST_TIMEOUT_MS / 1000}s.`);
+        console.warn(lastError.message);
+      } else {
+        console.warn(`Attempt with ${model} failed:`, err);
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
+    } finally {
+      globalThis.clearTimeout(timeoutId);
     }
   }
 
@@ -147,7 +168,7 @@ export async function generateQuizFromRawNotes(
  */
 export async function compareKeepsVsNotes(
   deck: QuizDeck,
-  report: SessionReport,
+  _report: SessionReport,
   keeps: RecallKeep[]
 ): Promise<AISynthesis> {
   if (!keeps || keeps.length === 0) {
@@ -193,7 +214,8 @@ Output ONLY valid JSON.`;
   const responseText = await callGeminiREST(prompt, systemPrompt, true);
 
   try {
-    const parsed = JSON.parse(responseText);
+    const cleaned = extractJSONString(responseText);
+    const parsed = JSON.parse(cleaned);
     return {
       nailedConnections: Array.isArray(parsed.nailedConnections)
         ? parsed.nailedConnections
@@ -206,7 +228,7 @@ Output ONLY valid JSON.`;
           ? parsed.polishedSnippet
           : `// Refined revision snippet\n// ${deck.title}`,
     };
-  } catch (e) {
+  } catch {
     return {
       nailedConnections: ['Completed the quiz and articulated thoughts clearly.'],
       missedNuances: ['Review edge cases in the question explanations.'],

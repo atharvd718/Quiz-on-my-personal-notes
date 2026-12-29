@@ -1,16 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, Sparkles, Copy, RotateCcw, ArrowLeft, Volume2, CheckCircle2, XCircle, Check } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { QuizDeck, SessionReport } from '../types/quiz';
 import { compareKeepsVsNotes } from '../services/geminiService';
-import { saveReport, formatKeepsAsMarkdown, getAudioBlob } from '../services/storageService';
+import {
+  saveReport,
+  formatKeepsAsMarkdown,
+  getAudioBlob,
+  isEphemeralBlobUrl,
+} from '../services/storageService';
+import { ToastOptions } from './Toast';
 
 interface SessionSummaryProps {
   report: SessionReport;
   deck: QuizDeck;
   onRetakeQuiz: () => void;
   onBackToStudio: () => void;
-  onShowToast: (text: string, type: 'success' | 'error' | 'info') => void;
+  onShowToast: (text: string, type: 'success' | 'error' | 'info', options?: ToastOptions) => void;
+  onReportUpdated?: (updatedReport: SessionReport) => void;
   isHistoricalView?: boolean;
 }
 
@@ -20,55 +26,83 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
   onRetakeQuiz,
   onBackToStudio,
   onShowToast,
+  onReportUpdated,
   isHistoricalView = false,
 }) => {
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [synthesis, setSynthesis] = useState(report.aiSynthesis || null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [audioUrlMap, setAudioUrlMap] = useState<Record<string, string>>({});
+  const createdUrlsRef = useRef<Record<string, string>>({});
+  const snippetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setSynthesis(report.aiSynthesis || null);
   }, [report.id, report.aiSynthesis]);
 
   useEffect(() => {
-    // Fire celebratory confetti if fresh session score is >= 60%
-    if (!isHistoricalView && report.accuracyPercentage >= 60) {
-      try {
-        const styles = getComputedStyle(document.documentElement);
-        const colors = [
-          styles.getPropertyValue('--accent-terracotta').trim(),
-          styles.getPropertyValue('--accent-forest').trim(),
-          styles.getPropertyValue('--accent-sapphire').trim(),
-          styles.getPropertyValue('--border').trim(),
-        ].filter(Boolean);
+    return () => {
+      if (snippetTimerRef.current) clearTimeout(snippetTimerRef.current);
+      Object.values(createdUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
+      createdUrlsRef.current = {};
+    };
+  }, []);
 
-        confetti({
-          particleCount: 50,
-          spread: 60,
-          origin: { y: 0.6 },
-          colors: colors.length > 0 ? colors : undefined,
-        });
-      } catch (e) {
-        // ignore if confetti fails
-      }
+  useEffect(() => {
+    let cancelled = false;
+
+    // Dynamically import canvas-confetti only when celebrating a fresh >=60% session
+    if (!isHistoricalView && report.accuracyPercentage >= 60) {
+      void (async () => {
+        try {
+          const { default: confetti } = await import('canvas-confetti');
+          if (cancelled) return;
+          const styles = getComputedStyle(document.documentElement);
+          const colors = [
+            styles.getPropertyValue('--accent-terracotta').trim(),
+            styles.getPropertyValue('--accent-forest').trim(),
+            styles.getPropertyValue('--accent-sapphire').trim(),
+            styles.getPropertyValue('--border').trim(),
+          ].filter(Boolean);
+
+          confetti({
+            particleCount: 50,
+            spread: 60,
+            origin: { y: 0.6 },
+            colors: colors.length > 0 ? colors : undefined,
+          });
+        } catch {
+          // ignore if confetti fails to load
+        }
+      })();
     }
 
     // Persist this session report (upserted by report.id)
     if (!isHistoricalView) {
-      saveReport(report);
+      const saveRes = saveReport(report);
+      if (!saveRes.ok) {
+        onShowToast(saveRes.error || 'Could not save session report to local storage.', 'error');
+      }
     }
 
-    // Load any audio URLs for keeps that only have audioBlobId
+    // Revoke any previous report's URLs before loading new ones
+    Object.values(createdUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
+    createdUrlsRef.current = {};
+    setAudioUrlMap({});
+
+    // Always prefer loading audio blobs from IndexedDB when audioBlobId is present
     report.allKeeps.forEach(async (keep) => {
-      if (!keep.audioDataUrl && keep.audioBlobId) {
-        const blob = await getAudioBlob(keep.audioBlobId);
-        if (blob) {
-          const url = URL.createObjectURL(blob);
-          setAudioUrlMap((prev) => ({ ...prev, [keep.id]: url }));
-        }
-      }
+      if (!keep.audioBlobId) return;
+      const blob = await getAudioBlob(keep.audioBlobId);
+      if (!blob || cancelled) return;
+      const url = URL.createObjectURL(blob);
+      createdUrlsRef.current[keep.id] = url;
+      setAudioUrlMap((prev) => ({ ...prev, [keep.id]: url }));
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [report.id, isHistoricalView]);
 
   const handleRunAiSynthesis = async () => {
@@ -76,12 +110,24 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
     try {
       const result = await compareKeepsVsNotes(deck, report, report.allKeeps);
       setSynthesis(result);
-      report.aiSynthesis = result;
-      saveReport(report);
-      onShowToast('AI Gap Analysis generated!', 'success');
+      // Avoid mutating the incoming report prop directly
+      const updatedReport: SessionReport = { ...report, aiSynthesis: result };
+      const saveRes = saveReport(updatedReport);
+      onReportUpdated?.(updatedReport);
+      if (!saveRes.ok) {
+        onShowToast(
+          saveRes.error || 'AI analysis generated, but failed to persist locally.',
+          'error'
+        );
+      } else {
+        onShowToast('AI Gap Analysis generated!', 'success');
+      }
     } catch (err: any) {
       console.error(err);
-      onShowToast(err?.message || 'Failed to generate AI synthesis. Check your Gemini API Key.', 'error');
+      onShowToast(
+        err?.message || 'Failed to generate AI synthesis. Check your Gemini API Key.',
+        'error'
+      );
     } finally {
       setIsSynthesizing(false);
     }
@@ -92,8 +138,9 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
       await navigator.clipboard.writeText(snippet);
       setCopiedSnippet(true);
       onShowToast('Refined study snippet copied!', 'success');
-      setTimeout(() => setCopiedSnippet(false), 2000);
-    } catch (e) {
+      if (snippetTimerRef.current) clearTimeout(snippetTimerRef.current);
+      snippetTimerRef.current = setTimeout(() => setCopiedSnippet(false), 2000);
+    } catch {
       onShowToast('Failed to copy', 'error');
     }
   };
@@ -103,7 +150,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
     try {
       await navigator.clipboard.writeText(md);
       onShowToast('Session Markdown copied for Notion / Google Docs!', 'success');
-    } catch (e) {
+    } catch {
       onShowToast('Failed to copy', 'error');
     }
   };
@@ -166,6 +213,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
         {/* Action Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
           <button
+            type="button"
             onClick={onBackToStudio}
             className="px-3 py-2 rounded-md bg-[var(--surface)] border border-[var(--border)] text-xs font-mono font-medium hover:border-[var(--border-strong)] touch-press flex items-center gap-1.5"
           >
@@ -175,6 +223,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleCopyAllMarkdown}
               className="px-3 py-2 rounded-md bg-[var(--surface-card)] border border-[var(--border-strong)] text-xs font-mono font-medium hover:bg-[var(--surface)] hard-shadow-sm touch-press flex items-center gap-1.5"
             >
@@ -183,6 +232,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={onRetakeQuiz}
               className="px-4 py-2 rounded-md bg-[var(--ink)] text-[var(--on-accent)] text-xs font-mono font-bold hover:bg-[var(--accent-terracotta)] hard-shadow touch-press flex items-center gap-1.5 transition-colors"
             >
@@ -211,6 +261,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={handleRunAiSynthesis}
             disabled={isSynthesizing}
             className="px-3.5 py-1.5 bg-[var(--accent-plum)] text-[var(--on-accent)] rounded-md text-xs font-mono font-bold hard-shadow-sm touch-press disabled:opacity-50 flex items-center gap-1.5"
@@ -264,6 +315,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
                   3. Polished Revision Snippet (Paste into Notes):
                 </span>
                 <button
+                  type="button"
                   onClick={() => handleCopySnippet(synthesis.polishedSnippet)}
                   className="px-2 py-1 bg-[var(--surface-card)] border border-[var(--border-strong)] rounded text-[11px] font-mono flex items-center gap-1 hard-shadow-sm touch-press shrink-0"
                 >
@@ -307,7 +359,10 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
 
           <div className="space-y-2.5">
             {report.allKeeps.map((keep) => {
-              const audioSrc = keep.audioDataUrl || audioUrlMap[keep.id];
+              const safeInlineUrl = !isEphemeralBlobUrl(keep.audioDataUrl)
+                ? keep.audioDataUrl
+                : undefined;
+              const audioSrc = audioUrlMap[keep.id] || safeInlineUrl;
               return (
                 <div
                   key={keep.id}

@@ -121,16 +121,45 @@ export class AudioCaptureManager {
     this.mediaRecorder.start(250); // slice every 250ms
   }
 
+  public isRecording(): boolean {
+    return this.mediaRecorder !== null && this.mediaRecorder.state !== 'inactive';
+  }
+
+  public abort(): void {
+    if (this.mediaRecorder) {
+      try {
+        this.mediaRecorder.ondataavailable = null;
+        this.mediaRecorder.onstop = null;
+        if (this.mediaRecorder.state !== 'inactive') {
+          this.mediaRecorder.stop();
+        }
+      } catch {
+        // ignore
+      }
+      this.mediaRecorder = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach((track) => track.stop());
+      this.stream = null;
+    }
+    this.audioChunks = [];
+  }
+
   public stop(): Promise<AudioRecordingResult> {
     return new Promise((resolve, reject) => {
-      if (!this.mediaRecorder) {
-        return reject(new Error('Recorder not initialized'));
+      const recorder = this.mediaRecorder;
+      if (!recorder || recorder.state === 'inactive') {
+        if (this.stream) {
+          this.stream.getTracks().forEach((track) => track.stop());
+          this.stream = null;
+        }
+        return reject(new Error('Recorder not active'));
       }
 
       const durationSeconds = Math.max(1, Math.round((Date.now() - this.startTime) / 1000));
 
-      this.mediaRecorder.onstop = () => {
-        const mimeType = this.mediaRecorder?.mimeType || 'audio/webm';
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(this.audioChunks, { type: mimeType });
         const dataUrl = URL.createObjectURL(blob);
 
@@ -139,6 +168,7 @@ export class AudioCaptureManager {
           this.stream.getTracks().forEach((track) => track.stop());
           this.stream = null;
         }
+        this.mediaRecorder = null;
 
         resolve({
           blob,
@@ -147,7 +177,16 @@ export class AudioCaptureManager {
         });
       };
 
-      this.mediaRecorder.stop();
+      recorder.onerror = (event: Event) => {
+        if (this.stream) {
+          this.stream.getTracks().forEach((track) => track.stop());
+          this.stream = null;
+        }
+        this.mediaRecorder = null;
+        reject((event as any)?.error || new Error('MediaRecorder error'));
+      };
+
+      recorder.stop();
     });
   }
 }

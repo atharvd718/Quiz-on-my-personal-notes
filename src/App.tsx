@@ -1,18 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { StudioView } from './components/StudioView';
-import { QuizPlayer } from './components/QuizPlayer';
-import { SessionSummary } from './components/SessionSummary';
-import { KeepsVault } from './components/KeepsVault';
-import { SettingsModal } from './components/SettingsModal';
-import { UniversalSearch } from './components/UniversalSearch';
-import { Toast, ToastMessage } from './components/Toast';
+import { Toast, ToastMessage, ToastOptions } from './components/Toast';
 import { QuizDeck, RecallKeep, SessionReport } from './types/quiz';
 import {
   UsageSignal,
   addRecentSearch,
   clearRecentSearches,
-  exportFullBackupJSON,
+  downloadTextFile,
+  exportFullBackupJSONAsync,
   formatKeepsAsMarkdown,
   getActiveDeckId,
   getRecentSearches,
@@ -24,6 +20,29 @@ import {
   setActiveDeckId,
 } from './services/storageService';
 import { SearchIndexItem } from './services/searchEngine';
+
+const QuizPlayer = lazy(() =>
+  import('./components/QuizPlayer').then((m) => ({ default: m.QuizPlayer }))
+);
+const SessionSummary = lazy(() =>
+  import('./components/SessionSummary').then((m) => ({ default: m.SessionSummary }))
+);
+const KeepsVault = lazy(() =>
+  import('./components/KeepsVault').then((m) => ({ default: m.KeepsVault }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const UniversalSearch = lazy(() =>
+  import('./components/UniversalSearch').then((m) => ({ default: m.UniversalSearch }))
+);
+
+const ViewLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => (
+  <div className="p-8 text-center text-[var(--ink-muted)] font-mono text-xs flex items-center justify-center gap-2">
+    <span className="w-3.5 h-3.5 border-2 border-[var(--border-strong)] border-t-transparent rounded-full animate-spin" />
+    <span>{label}</span>
+  </div>
+);
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'studio' | 'quiz' | 'vault'>('studio');
@@ -49,6 +68,15 @@ export const App: React.FC = () => {
   const [focusedKeepId, setFocusedKeepId] = useState<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   const refreshSearchData = useCallback(() => {
     setKeeps(getStoredKeeps());
@@ -91,60 +119,117 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [refreshSearchData]);
 
-  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
-    setToasts((prev) => [...prev, { id, text, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3500);
-  };
-
-  const dismissToast = (id: string) => {
+  const dismissToast = useCallback((id: string) => {
+    const timerId = toastTimersRef.current.get(id);
+    if (timerId) {
+      clearTimeout(timerId);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  }, []);
 
-  const trackSignal = (id: string, type: UsageSignal['type']) => {
+  const showToast = useCallback(
+    (
+      text: string,
+      type: 'success' | 'error' | 'info' = 'info',
+      options?: ToastOptions
+    ) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
+      const durationMs = options?.durationMs ?? 3500;
+      setToasts((prev) => [...prev, { id, text, type, action: options?.action }]);
+      const timerId = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, durationMs);
+      toastTimersRef.current.set(id, timerId);
+    },
+    []
+  );
+
+  const trackSignal = useCallback((id: string, type: UsageSignal['type']) => {
     setUsageSignals(recordUsageSignal(id, type));
-  };
+  }, []);
 
-  const handleOpenSearch = () => {
+  const handleOpenSearch = useCallback(() => {
     refreshSearchData();
     setIsSettingsOpen(false);
     setIsSearchOpen(true);
-  };
+  }, [refreshSearchData]);
 
-  const handleSelectDeck = (deck: QuizDeck, startQuestionIndex = 0) => {
-    setActiveDeck(deck);
-    setActiveDeckId(deck.id);
+  const handleCloseSearch = useCallback(() => {
+    setIsSearchOpen(false);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setIsSearchOpen(false);
+    setIsSettingsOpen(true);
+    trackSignal('settings', 'page');
+  }, [trackSignal]);
+
+  const handleCloseSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+  }, []);
+
+  const handleSelectDeck = useCallback(
+    (deck: QuizDeck, startQuestionIndex = 0) => {
+      setActiveDeck(deck);
+      setActiveDeckId(deck.id);
+      setSessionReport(null);
+      setIsHistoricalReport(false);
+      setInitialQuestionIndex(startQuestionIndex);
+      setQuizSessionKey((prev) => prev + 1);
+      setIsQuizInProgress(true);
+      setActiveTab('quiz');
+      trackSignal(deck.id, 'deck');
+      if (startQuestionIndex > 0) {
+        const targetQ = deck.questions[startQuestionIndex];
+        showToast(
+          `Jumped to Q${startQuestionIndex + 1}${targetQ ? ` [${targetQ.tag}]` : ''} in "${deck.title}"`,
+          'info'
+        );
+      } else {
+        showToast(`Deck "${deck.title}" loaded for Live Quiz!`, 'info');
+      }
+    },
+    [showToast, trackSignal]
+  );
+
+  const handleSelectDeckFromStart = useCallback(
+    (deck: QuizDeck) => {
+      handleSelectDeck(deck, 0);
+    },
+    [handleSelectDeck]
+  );
+
+  const handleFinishQuiz = useCallback(
+    (report: SessionReport) => {
+      setSessionReport(report);
+      setIsHistoricalReport(false);
+      setIsQuizInProgress(false);
+      setReports((prev) => [report, ...prev.filter((r) => r.id !== report.id)]);
+      if (report.allKeeps.length > 0) {
+        refreshSearchData();
+      }
+    },
+    [refreshSearchData]
+  );
+
+  const handleReportUpdated = useCallback((updatedReport: SessionReport) => {
+    setSessionReport(updatedReport);
+    setReports((prev) =>
+      prev.map((r) => (r.id === updatedReport.id ? updatedReport : r))
+    );
+  }, []);
+
+  const handleBackToStudio = useCallback(() => {
+    setIsQuizInProgress(false);
     setSessionReport(null);
     setIsHistoricalReport(false);
-    setInitialQuestionIndex(startQuestionIndex);
-    setQuizSessionKey((prev) => prev + 1);
-    setIsQuizInProgress(true);
-    setActiveTab('quiz');
-    trackSignal(deck.id, 'deck');
-    if (startQuestionIndex > 0) {
-      const targetQ = deck.questions[startQuestionIndex];
-      showToast(
-        `Jumped to Q${startQuestionIndex + 1}${targetQ ? ` [${targetQ.tag}]` : ''} in "${deck.title}"`,
-        'info'
-      );
-    } else {
-      showToast(`Deck "${deck.title}" loaded for Live Quiz!`, 'info');
-    }
-  };
+    setInitialQuestionIndex(0);
+    setActiveTab('studio');
+  }, []);
 
-  const handleFinishQuiz = (report: SessionReport) => {
-    setSessionReport(report);
-    setIsHistoricalReport(false);
-    setIsQuizInProgress(false);
-    setReports((prev) => [report, ...prev.filter((r) => r.id !== report.id)]);
-    if (report.allKeeps.length > 0) {
-      refreshSearchData();
-    }
-  };
-
-  const handleRetakeQuiz = () => {
+  const handleRetakeQuiz = useCallback(() => {
     if (!activeDeck || activeDeck.questions.length === 0) {
       showToast('Original deck is no longer available to retake.', 'error');
       handleBackToStudio();
@@ -155,41 +240,38 @@ export const App: React.FC = () => {
     setInitialQuestionIndex(0);
     setQuizSessionKey((prev) => prev + 1);
     setIsQuizInProgress(true);
-  };
+  }, [activeDeck, handleBackToStudio, showToast]);
 
-  const handleBackToStudio = () => {
-    setIsQuizInProgress(false);
-    setSessionReport(null);
-    setIsHistoricalReport(false);
-    setInitialQuestionIndex(0);
-    setActiveTab('studio');
-  };
+  const handleTabChange = useCallback(
+    (tab: 'studio' | 'quiz' | 'vault') => {
+      setActiveTab(tab);
+      trackSignal(tab, 'page');
+      if (tab === 'quiz' && !isQuizInProgress && !sessionReport && activeDeck) {
+        setInitialQuestionIndex(0);
+        setIsQuizInProgress(true);
+      }
+      if (tab === 'vault') {
+        setKeeps(getStoredKeeps());
+      }
+    },
+    [activeDeck, isQuizInProgress, sessionReport, trackSignal]
+  );
 
-  const handleTabChange = (tab: 'studio' | 'quiz' | 'vault') => {
-    setActiveTab(tab);
-    trackSignal(tab, 'page');
-    if (tab === 'quiz' && !isQuizInProgress && !sessionReport && activeDeck) {
-      setInitialQuestionIndex(0);
-      setIsQuizInProgress(true);
+  const handleExportBackupTool = useCallback(async () => {
+    try {
+      const json = await exportFullBackupJSONAsync();
+      downloadTextFile(
+        `quiz-on-notes-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        json,
+        'application/json'
+      );
+      showToast('JSON backup downloaded (SHA-256 verified)!', 'success');
+    } catch {
+      showToast('Failed to export JSON backup.', 'error');
     }
-    if (tab === 'vault') {
-      setKeeps(getStoredKeeps());
-    }
-  };
+  }, [showToast]);
 
-  const handleExportBackupTool = () => {
-    const json = exportFullBackupJSON();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `quiz-on-notes-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Full JSON backup downloaded!', 'success');
-  };
-
-  const handleCopyKeepsMarkdownTool = async () => {
+  const handleCopyKeepsMarkdownTool = useCallback(async () => {
     const allKeeps = getStoredKeeps();
     const md = formatKeepsAsMarkdown(allKeeps);
     try {
@@ -203,116 +285,127 @@ export const App: React.FC = () => {
     } catch {
       showToast('Could not copy Markdown to clipboard.', 'error');
     }
-  };
+  }, [showToast]);
 
-  const handleSelectSearchResult = (item: SearchIndexItem, executedQuery: string) => {
-    if (executedQuery.trim()) {
-      setRecentSearches(addRecentSearch(executedQuery));
-      trackSignal(executedQuery.trim().toLowerCase(), 'search');
-    }
-    trackSignal(item.signalId, item.type);
-    setIsSearchOpen(false);
-
-    const { payload } = item;
-    if (payload.kind === 'page') {
-      if (payload.tab === 'settings') {
-        setIsSettingsOpen(true);
-      } else {
-        handleTabChange(payload.tab);
+  const handleSelectSearchResult = useCallback(
+    (item: SearchIndexItem, executedQuery: string) => {
+      if (executedQuery.trim()) {
+        setRecentSearches(addRecentSearch(executedQuery));
+        trackSignal(executedQuery.trim().toLowerCase(), 'search');
       }
-      return;
-    }
+      trackSignal(item.signalId, item.type);
+      setIsSearchOpen(false);
 
-    if (payload.kind === 'deck') {
-      const targetDeck = decks.find((d) => d.id === payload.deckId);
-      if (targetDeck) {
-        handleSelectDeck(targetDeck, 0);
-      } else {
-        showToast('Deck not found.', 'error');
-      }
-      return;
-    }
-
-    if (payload.kind === 'question') {
-      const targetDeck = decks.find((d) => d.id === payload.deckId);
-      if (targetDeck) {
-        handleSelectDeck(targetDeck, payload.questionIndex);
-      } else {
-        showToast('Deck for that question was not found.', 'error');
-      }
-      return;
-    }
-
-    if (payload.kind === 'keep') {
-      setKeeps(getStoredKeeps());
-      setFocusedKeepId(payload.keepId);
-      setActiveTab('vault');
-      return;
-    }
-
-    if (payload.kind === 'report') {
-      const targetReport = getStoredReports().find((r) => r.id === payload.reportId);
-      if (!targetReport) {
-        showToast('Report not found.', 'error');
+      const { payload } = item;
+      if (payload.kind === 'page') {
+        if (payload.tab === 'settings') {
+          setIsSettingsOpen(true);
+        } else {
+          handleTabChange(payload.tab);
+        }
         return;
       }
-      const matchedDeck = decks.find((d) => d.id === targetReport.deckId) || {
-        id: targetReport.deckId,
-        title: targetReport.deckTitle,
-        sourceSummary: 'Archived session report',
-        createdAt: new Date(targetReport.completedAt).toISOString(),
-        questions: [],
-      };
-      setActiveDeck(matchedDeck);
-      setActiveDeckId(matchedDeck.id);
-      setSessionReport(targetReport);
-      setIsHistoricalReport(true);
-      setIsQuizInProgress(false);
-      setActiveTab('quiz');
-      showToast(`Opened report for "${targetReport.deckTitle}"`, 'info');
-      return;
-    }
 
-    if (payload.kind === 'tool') {
-      if (payload.toolId === 'paste_json') {
-        setStudioSubTabRequest({ tab: 'paste', nonce: Date.now() });
-        setActiveTab('studio');
-      } else if (payload.toolId === 'direct_ai') {
-        setStudioSubTabRequest({ tab: 'direct_ai', nonce: Date.now() });
-        setActiveTab('studio');
-      } else if (payload.toolId === 'export_backup') {
-        handleExportBackupTool();
-      } else if (payload.toolId === 'copy_keeps_md') {
-        void handleCopyKeepsMarkdownTool();
+      if (payload.kind === 'deck') {
+        const targetDeck = decks.find((d) => d.id === payload.deckId);
+        if (targetDeck) {
+          handleSelectDeck(targetDeck, 0);
+        } else {
+          showToast('Deck not found.', 'error');
+        }
+        return;
       }
-    }
-  };
 
-  const handleExecuteRecentSearch = (query: string) => {
+      if (payload.kind === 'question') {
+        const targetDeck = decks.find((d) => d.id === payload.deckId);
+        if (targetDeck) {
+          handleSelectDeck(targetDeck, payload.questionIndex);
+        } else {
+          showToast('Deck for that question was not found.', 'error');
+        }
+        return;
+      }
+
+      if (payload.kind === 'keep') {
+        setKeeps(getStoredKeeps());
+        setFocusedKeepId(payload.keepId);
+        setActiveTab('vault');
+        return;
+      }
+
+      if (payload.kind === 'report') {
+        const targetReport = getStoredReports().find((r) => r.id === payload.reportId);
+        if (!targetReport) {
+          showToast('Report not found.', 'error');
+          return;
+        }
+        const matchedDeck = decks.find((d) => d.id === targetReport.deckId) || {
+          id: targetReport.deckId,
+          title: targetReport.deckTitle,
+          sourceSummary: 'Archived session report',
+          createdAt: new Date(targetReport.completedAt).toISOString(),
+          questions: [],
+        };
+        setActiveDeck(matchedDeck);
+        setActiveDeckId(matchedDeck.id);
+        setSessionReport(targetReport);
+        setIsHistoricalReport(true);
+        setIsQuizInProgress(false);
+        setActiveTab('quiz');
+        showToast(`Opened report for "${targetReport.deckTitle}"`, 'info');
+        return;
+      }
+
+      if (payload.kind === 'tool') {
+        if (payload.toolId === 'paste_json') {
+          setStudioSubTabRequest({ tab: 'paste', nonce: Date.now() });
+          setActiveTab('studio');
+        } else if (payload.toolId === 'direct_ai') {
+          setStudioSubTabRequest({ tab: 'direct_ai', nonce: Date.now() });
+          setActiveTab('studio');
+        } else if (payload.toolId === 'export_backup') {
+          void handleExportBackupTool();
+        } else if (payload.toolId === 'copy_keeps_md') {
+          void handleCopyKeepsMarkdownTool();
+        }
+      }
+    },
+    [
+      decks,
+      handleCopyKeepsMarkdownTool,
+      handleExportBackupTool,
+      handleSelectDeck,
+      handleTabChange,
+      showToast,
+      trackSignal,
+    ]
+  );
+
+  const handleExecuteRecentSearch = useCallback((query: string) => {
     setRecentSearches(addRecentSearch(query));
-  };
+  }, []);
 
-  const handleClearRecentSearches = () => {
+  const handleClearRecentSearches = useCallback(() => {
     clearRecentSearches();
     setRecentSearches([]);
     showToast('Search history cleared.', 'info');
-  };
+  }, [showToast]);
+
+  const handleClearFocusedKeep = useCallback(() => {
+    setFocusedKeepId(null);
+  }, []);
 
   return (
     <div className="min-h-dvh bg-[var(--canvas)] text-[var(--ink)] flex flex-col justify-between selection:bg-[var(--selection-bg)] transition-colors">
       {/* 9:16 Mobile-First Container with Centered Desktop Archival Framing */}
       <div className="w-full max-w-[480px] mx-auto min-h-dvh bg-[var(--surface-card)] border-x border-[var(--border)] flex flex-col relative shadow-[var(--shell-shadow)] transition-colors">
-        {/* Sticky Header */}
+        {/* Sticky Header (eager) */}
         <Header
           activeTab={activeTab}
           onTabChange={handleTabChange}
           activeDeck={activeDeck}
           onOpenSearch={handleOpenSearch}
-          onOpenSettings={() => {
-            setIsSearchOpen(false);
-            setIsSettingsOpen(true);
-            trackSignal('settings', 'page');
-          }}
+          onOpenSettings={handleOpenSettings}
           isQuizInProgress={isQuizInProgress}
         />
 
@@ -321,7 +414,7 @@ export const App: React.FC = () => {
           {activeTab === 'studio' && (
             <StudioView
               decks={decks}
-              onSelectDeck={(deck) => handleSelectDeck(deck, 0)}
+              onSelectDeck={handleSelectDeckFromStart}
               onRefreshDecks={refreshDecks}
               onShowToast={showToast}
               requestedSubTab={studioSubTabRequest}
@@ -332,29 +425,35 @@ export const App: React.FC = () => {
             <>
               {activeDeck ? (
                 sessionReport ? (
-                  <SessionSummary
-                    report={sessionReport}
-                    deck={activeDeck}
-                    onRetakeQuiz={handleRetakeQuiz}
-                    onBackToStudio={handleBackToStudio}
-                    onShowToast={showToast}
-                    isHistoricalView={isHistoricalReport}
-                  />
+                  <Suspense fallback={<ViewLoadingFallback label="Loading session report..." />}>
+                    <SessionSummary
+                      report={sessionReport}
+                      deck={activeDeck}
+                      onRetakeQuiz={handleRetakeQuiz}
+                      onBackToStudio={handleBackToStudio}
+                      onShowToast={showToast}
+                      onReportUpdated={handleReportUpdated}
+                      isHistoricalView={isHistoricalReport}
+                    />
+                  </Suspense>
                 ) : (
-                  <QuizPlayer
-                    key={`${activeDeck.id}-${quizSessionKey}`}
-                    deck={activeDeck}
-                    initialQuestionIndex={initialQuestionIndex}
-                    disabled={isSearchOpen || isSettingsOpen}
-                    onFinishQuiz={handleFinishQuiz}
-                    onExitQuiz={handleBackToStudio}
-                    onShowToast={showToast}
-                  />
+                  <Suspense fallback={<ViewLoadingFallback label="Loading quiz player..." />}>
+                    <QuizPlayer
+                      key={`${activeDeck.id}-${quizSessionKey}`}
+                      deck={activeDeck}
+                      initialQuestionIndex={initialQuestionIndex}
+                      disabled={isSearchOpen || isSettingsOpen}
+                      onFinishQuiz={handleFinishQuiz}
+                      onExitQuiz={handleBackToStudio}
+                      onShowToast={showToast}
+                    />
+                  </Suspense>
                 )
               ) : (
                 <div className="p-8 text-center text-[var(--ink-muted)] flex flex-col items-center gap-3">
                   <p className="font-serif text-sm">No active deck selected.</p>
                   <button
+                    type="button"
                     onClick={() => setActiveTab('studio')}
                     className="px-4 py-2 bg-[var(--ink)] text-[var(--on-accent)] rounded-lg text-xs font-mono font-medium touch-press"
                   >
@@ -366,37 +465,47 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'vault' && (
-            <KeepsVault
-              decks={decks}
-              onSelectDeck={(deck) => handleSelectDeck(deck, 0)}
-              onShowToast={showToast}
-              focusedKeepId={focusedKeepId}
-              onClearFocusedKeep={() => setFocusedKeepId(null)}
-            />
+            <Suspense fallback={<ViewLoadingFallback label="Loading Keeps Vault..." />}>
+              <KeepsVault
+                decks={decks}
+                onSelectDeck={handleSelectDeckFromStart}
+                onShowToast={showToast}
+                focusedKeepId={focusedKeepId}
+                onClearFocusedKeep={handleClearFocusedKeep}
+              />
+            </Suspense>
           )}
         </main>
       </div>
 
-      {/* Global Overlays, Modals & Toasts */}
-      <UniversalSearch
-        isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
-        decks={decks}
-        keeps={keeps}
-        reports={reports}
-        activeDeckId={activeDeck?.id || null}
-        recentSearches={recentSearches}
-        usageSignals={usageSignals}
-        onSelectResult={handleSelectSearchResult}
-        onExecuteRecentSearch={handleExecuteRecentSearch}
-        onClearRecentSearches={handleClearRecentSearches}
-      />
+      {/* Lazy-mounted Global Overlays & Toasts */}
+      {isSearchOpen && (
+        <Suspense fallback={null}>
+          <UniversalSearch
+            isOpen={isSearchOpen}
+            onClose={handleCloseSearch}
+            decks={decks}
+            keeps={keeps}
+            reports={reports}
+            activeDeckId={activeDeck?.id || null}
+            recentSearches={recentSearches}
+            usageSignals={usageSignals}
+            onSelectResult={handleSelectSearchResult}
+            onExecuteRecentSearch={handleExecuteRecentSearch}
+            onClearRecentSearches={handleClearRecentSearches}
+          />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        onShowToast={showToast}
-      />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={handleCloseSettings}
+            onShowToast={showToast}
+          />
+        </Suspense>
+      )}
 
       <Toast toasts={toasts} onDismiss={dismissToast} />
     </div>

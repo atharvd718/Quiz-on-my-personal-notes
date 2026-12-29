@@ -28,6 +28,7 @@ export const VoiceKeepRecorder: React.FC<VoiceKeepRecorderProps> = ({
   onClose,
 }) => {
   const [isRecording, setIsRecording] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -36,106 +37,202 @@ export const VoiceKeepRecorder: React.FC<VoiceKeepRecorderProps> = ({
 
   const recognitionManager = useRef<VoiceRecognitionManager | null>(null);
   const audioManager = useRef<AudioCaptureManager | null>(null);
-  const timerRef = useRef<any>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const transcriptRef = useRef('');
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    transcriptRef.current = transcript;
+  }, [transcript]);
+
+  const replaceAudioUrl = (nextUrl: string | null) => {
+    if (audioUrlRef.current && audioUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(audioUrlRef.current);
+    }
+    audioUrlRef.current = nextUrl;
+    if (isMountedRef.current) {
+      setAudioUrl(nextUrl);
+    }
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
     recognitionManager.current = new VoiceRecognitionManager();
     audioManager.current = new AudioCaptureManager();
 
     // Auto-start recording immediately when opened for fast, tactile flow
-    startRecording();
+    void startRecording();
 
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (recognitionManager.current) recognitionManager.current.stop();
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      isMountedRef.current = false;
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (recognitionManager.current) {
+        recognitionManager.current.stop();
+      }
+      if (audioManager.current) {
+        audioManager.current.abort();
+      }
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
     };
   }, []);
 
   const startRecording = async () => {
     setErrorMsg(null);
-    setAudioUrl(null);
+    replaceAudioUrl(null);
     setAudioBlob(null);
     setRecordingDuration(0);
 
     try {
-      // 1. Start audio media recorder
       if (audioManager.current) {
         await audioManager.current.start();
       }
 
-      // 2. Start speech-to-text recognition
+      if (!isMountedRef.current) {
+        audioManager.current?.abort();
+        return;
+      }
+
       if (recognitionManager.current && recognitionManager.current.isSupported()) {
         recognitionManager.current.start((text) => {
-          setTranscript(text);
-        }, transcript);
+          if (isMountedRef.current) {
+            setTranscript(text);
+          }
+        }, transcriptRef.current);
       } else {
-        setErrorMsg('Live Speech Recognition not supported in this browser. Voice audio will still record, and you can edit text manually below.');
+        setErrorMsg(
+          'Live Speech Recognition not supported in this browser. Voice audio will still record, and you can edit text manually below.'
+        );
       }
 
       setIsRecording(true);
+      if (timerRef.current) clearInterval(timerRef.current);
       timerRef.current = setInterval(() => {
         setRecordingDuration((prev) => prev + 1);
       }, 1000);
     } catch (err: any) {
       console.error('Failed to start recording:', err);
-      setErrorMsg(err?.message || 'Microphone access denied. Please allow microphone permissions.');
-      setIsRecording(false);
+      if (isMountedRef.current) {
+        setErrorMsg(err?.message || 'Microphone access denied. Please allow microphone permissions.');
+        setIsRecording(false);
+      }
     }
   };
 
-  const stopRecording = async () => {
-    if (!isRecording) return;
-    if (timerRef.current) clearInterval(timerRef.current);
-
-    // Stop speech recognition
-    let finalTranscription = transcript;
-    if (recognitionManager.current) {
-      finalTranscription = recognitionManager.current.stop();
-      if (finalTranscription) setTranscript(finalTranscription);
+  const stopRecordingInternal = async (): Promise<{
+    finalTranscript: string;
+    finalBlob: Blob | null;
+    durationSeconds: number;
+  }> => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
     }
 
-    // Stop audio media recorder
-    if (audioManager.current) {
+    let finalTranscript = transcriptRef.current;
+    if (recognitionManager.current) {
+      const stoppedText = recognitionManager.current.stop();
+      if (stoppedText && stoppedText.length >= finalTranscript.length) {
+        finalTranscript = stoppedText;
+        if (isMountedRef.current) {
+          setTranscript(stoppedText);
+        }
+      }
+    }
+
+    let finalBlob = audioBlob;
+    let durationSeconds = recordingDuration;
+
+    if (audioManager.current && audioManager.current.isRecording()) {
       try {
         const result = await audioManager.current.stop();
-        setAudioBlob(result.blob);
-        setAudioUrl(result.dataUrl);
-      } catch (err: any) {
+        finalBlob = result.blob;
+        durationSeconds = Math.max(durationSeconds, result.durationSeconds);
+        if (isMountedRef.current) {
+          setAudioBlob(result.blob);
+          setRecordingDuration(durationSeconds);
+          replaceAudioUrl(result.dataUrl);
+        } else {
+          URL.revokeObjectURL(result.dataUrl);
+        }
+      } catch (err) {
         console.warn('Audio capture stop error:', err);
       }
     }
 
-    setIsRecording(false);
+    if (isMountedRef.current) {
+      setIsRecording(false);
+    }
+
+    return { finalTranscript, finalBlob, durationSeconds };
+  };
+
+  const stopRecording = async () => {
+    if (!isRecording) return;
+    await stopRecordingInternal();
   };
 
   const handleSave = async () => {
-    const keepId = `keep-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-    let audioBlobId: string | undefined = undefined;
+    if (isSaving) return;
+    setIsSaving(true);
+    setErrorMsg(null);
 
-    if (audioBlob) {
-      audioBlobId = `audio-${keepId}`;
-      await saveAudioBlob(audioBlobId, audioBlob);
+    try {
+      // Stop active SpeechRecognition & MediaRecorder cleanly before saving
+      const { finalTranscript, finalBlob, durationSeconds } =
+        isRecording || audioManager.current?.isRecording()
+          ? await stopRecordingInternal()
+          : {
+              finalTranscript: transcriptRef.current,
+              finalBlob: audioBlob,
+              durationSeconds: recordingDuration,
+            };
+
+      const keepId = `keep-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      let audioBlobId: string | undefined = undefined;
+
+      if (finalBlob && finalBlob.size > 0) {
+        const candidateId = `audio-${keepId}`;
+        const saveRes = await saveAudioBlob(candidateId, finalBlob);
+        if (saveRes.ok) {
+          audioBlobId = candidateId;
+        } else if (isMountedRef.current) {
+          setErrorMsg(
+            `Transcript saved, but audio could not be persisted offline: ${saveRes.error || 'IndexedDB error.'}`
+          );
+        }
+      }
+
+      // Never persist ephemeral blob: URLs into localStorage — audio is loaded from IndexedDB via audioBlobId
+      const newKeep: RecallKeep = {
+        id: keepId,
+        deckId,
+        deckTitle,
+        questionId,
+        questionText,
+        tag,
+        phase,
+        transcriptText: finalTranscript.trim() || 'Spoken insight recorded.',
+        audioBlobId,
+        audioDataUrl: undefined,
+        durationSeconds,
+        recallPauseSeconds,
+        timestamp: Date.now(),
+      };
+
+      onSaveKeep(newKeep);
+      onClose();
+    } finally {
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
-
-    const newKeep: RecallKeep = {
-      id: keepId,
-      deckId,
-      deckTitle,
-      questionId,
-      questionText,
-      tag,
-      phase,
-      transcriptText: transcript.trim() || 'Spoken insight recorded.',
-      audioBlobId,
-      audioDataUrl: audioUrl || undefined,
-      durationSeconds: recordingDuration,
-      recallPauseSeconds,
-      timestamp: Date.now(),
-    };
-
-    onSaveKeep(newKeep);
-    onClose();
   };
 
   const formatSec = (sec: number) => {
@@ -165,7 +262,9 @@ export const VoiceKeepRecorder: React.FC<VoiceKeepRecorderProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close voice recorder"
             className="text-[var(--ink-muted)] hover:text-[var(--ink)] p-1 rounded-md touch-press"
           >
             <X className="w-4 h-4" />
@@ -216,6 +315,7 @@ export const VoiceKeepRecorder: React.FC<VoiceKeepRecorderProps> = ({
           <div className="flex items-center gap-2">
             {isRecording ? (
               <button
+                type="button"
                 onClick={stopRecording}
                 className="px-3 py-1.5 bg-[var(--accent-terracotta)] text-[var(--on-accent)] rounded-md text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press"
               >
@@ -224,8 +324,10 @@ export const VoiceKeepRecorder: React.FC<VoiceKeepRecorderProps> = ({
               </button>
             ) : (
               <button
+                type="button"
                 onClick={startRecording}
-                className="px-3 py-1.5 bg-[var(--canvas)] border border-[var(--border-strong)] text-[var(--ink)] rounded-md text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press"
+                disabled={isSaving}
+                className="px-3 py-1.5 bg-[var(--canvas)] border border-[var(--border-strong)] text-[var(--ink)] rounded-md text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Re-record</span>
@@ -266,18 +368,21 @@ export const VoiceKeepRecorder: React.FC<VoiceKeepRecorderProps> = ({
         {/* Action Buttons */}
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border)]">
           <button
+            type="button"
             onClick={onClose}
-            className="px-3 py-2 text-xs font-mono font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] rounded-md touch-press"
+            disabled={isSaving}
+            className="px-3 py-2 text-xs font-mono font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] rounded-md touch-press disabled:opacity-50"
           >
             Discard
           </button>
           <button
+            type="button"
             onClick={handleSave}
-            disabled={!transcript.trim() && !audioBlob}
+            disabled={isSaving || (!transcript.trim() && !audioBlob && !isRecording)}
             className="px-4 py-2 bg-[var(--accent-forest)] text-[var(--on-accent)] rounded-md text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow touch-press disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Save Keep to Vault</span>
+            <span>{isSaving ? 'Saving...' : 'Save Keep to Vault'}</span>
           </button>
         </div>
       </div>

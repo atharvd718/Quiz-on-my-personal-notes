@@ -1,10 +1,21 @@
 import React from 'react';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastOptions {
+  action?: ToastAction;
+  durationMs?: number;
+}
+
 export interface ToastMessage {
   id: string;
   type: 'success' | 'error' | 'info';
   text: string;
+  action?: ToastAction;
 }
 
 interface ToastProps {
@@ -38,8 +49,22 @@ export const Toast: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
             <Info className="w-4 h-4 text-[var(--accent-sapphire)] shrink-0 mt-0.5" />
           )}
           <span className="flex-1 font-medium">{toast.text}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.action?.onClick();
+                onDismiss(toast.id);
+              }}
+              className="px-2 py-0.5 rounded bg-[var(--ink)] text-[var(--on-accent)] text-xs font-mono font-semibold touch-press shrink-0"
+            >
+              {toast.action.label}
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => onDismiss(toast.id)}
+            aria-label="Dismiss notification"
             className="text-[var(--ink-muted)] hover:text-[var(--ink)] p-0.5 rounded touch-press"
           >
             <X className="w-3.5 h-3.5" />

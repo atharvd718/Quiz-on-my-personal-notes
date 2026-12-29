@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   X,
@@ -24,12 +24,14 @@ import {
   SearchCategory,
   SearchIndexItem,
   buildSearchIndex,
-  getCategoryCounts,
+  createEmptyCategoryCounts,
   getHighlightSegments,
   getQuickAccessItems,
   getRecommendations,
-  searchIndex,
+  searchAndCount,
 } from '../services/searchEngine';
+
+const RESULTS_PAGE_SIZE = 40;
 
 interface UniversalSearchProps {
   isOpen: boolean;
@@ -153,35 +155,42 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
   onClearRecentSearches,
 }) => {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [category, setCategory] = useState<SearchCategory>('all');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(RESULTS_PAGE_SIZE);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const indexItems = useMemo(
-    () => buildSearchIndex({ decks, keeps, reports }),
-    [decks, keeps, reports]
+    () => (isOpen ? buildSearchIndex({ decks, keeps, reports }) : []),
+    [isOpen, decks, keeps, reports]
   );
 
-  const hasQuery = query.trim().length > 0;
+  const hasQuery = deferredQuery.trim().length > 0;
 
-  const categoryCounts = useMemo(
-    () => getCategoryCounts(indexItems, query),
-    [indexItems, query]
+  // Single scoring pass computes both results and category counts
+  const { results, categoryCounts } = useMemo(() => {
+    if (!isOpen || !hasQuery) {
+      return { results: [], categoryCounts: createEmptyCategoryCounts() };
+    }
+    return searchAndCount(indexItems, deferredQuery, category, usageSignals);
+  }, [isOpen, hasQuery, indexItems, deferredQuery, category, usageSignals]);
+
+  const visibleResults = useMemo(
+    () => results.slice(0, visibleLimit),
+    [results, visibleLimit]
   );
 
-  const results = useMemo(
-    () => searchIndex(indexItems, query, category, usageSignals),
-    [indexItems, query, category, usageSignals]
-  );
+  const remainingCount = Math.max(0, results.length - visibleResults.length);
 
   const quickAccess = useMemo(
-    () => getQuickAccessItems(indexItems, activeDeckId, usageSignals),
-    [indexItems, activeDeckId, usageSignals]
+    () => (isOpen ? getQuickAccessItems(indexItems, activeDeckId, usageSignals) : []),
+    [isOpen, indexItems, activeDeckId, usageSignals]
   );
 
   const recommendations = useMemo(
-    () => getRecommendations(indexItems, reports, keeps, usageSignals),
-    [indexItems, reports, keeps, usageSignals]
+    () => (isOpen ? getRecommendations(indexItems, reports, keeps, usageSignals) : []),
+    [isOpen, indexItems, reports, keeps, usageSignals]
   );
 
   // Auto-focus immediately on open & reset transient state cleanly
@@ -190,16 +199,18 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
     setQuery('');
     setCategory('all');
     setActiveIndex(0);
+    setVisibleLimit(RESULTS_PAGE_SIZE);
     const frame = requestAnimationFrame(() => {
       inputRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [isOpen]);
 
-  // Reset active highlight when query or category changes
+  // Reset active highlight & result window when query or category changes
   useEffect(() => {
     setActiveIndex(0);
-  }, [query, category]);
+    setVisibleLimit(RESULTS_PAGE_SIZE);
+  }, [deferredQuery, category]);
 
   // Prevent background scrolling while full-screen search is open
   useEffect(() => {
@@ -223,17 +234,17 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
         return;
       }
 
-      if (!hasQuery || results.length === 0) return;
+      if (!hasQuery || visibleResults.length === 0) return;
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setActiveIndex((prev) => (prev + 1) % results.length);
+        setActiveIndex((prev) => (prev + 1) % visibleResults.length);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setActiveIndex((prev) => (prev - 1 + results.length) % results.length);
+        setActiveIndex((prev) => (prev - 1 + visibleResults.length) % visibleResults.length);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const target = results[activeIndex] || results[0];
+        const target = visibleResults[activeIndex] || visibleResults[0];
         if (target) {
           onSelectResult(target, query);
         }
@@ -242,7 +253,7 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, hasQuery, results, activeIndex, query, onClose, onSelectResult]);
+  }, [isOpen, hasQuery, visibleResults, activeIndex, query, onClose, onSelectResult]);
 
   if (!isOpen) return null;
 
@@ -520,7 +531,7 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
-                  {results.map((item, idx) => {
+                  {visibleResults.map((item, idx) => {
                     const isHighlighted = idx === activeIndex;
                     return (
                       <button
@@ -559,16 +570,16 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
                           </div>
 
                           <p className="text-sm font-serif font-bold text-[var(--ink)] leading-snug line-clamp-2">
-                            <HighlightedText text={item.title} query={query} />
+                            <HighlightedText text={item.title} query={deferredQuery} />
                           </p>
 
                           <p className="text-[11px] font-mono text-[var(--ink-muted)] truncate mt-0.5">
-                            <HighlightedText text={item.subtitle} query={query} />
+                            <HighlightedText text={item.subtitle} query={deferredQuery} />
                           </p>
 
                           {item.snippet && (
                             <p className="text-[11px] font-sans text-[var(--ink-faint)] line-clamp-2 mt-1 leading-relaxed">
-                              <HighlightedText text={item.snippet} query={query} />
+                              <HighlightedText text={item.snippet} query={deferredQuery} />
                             </p>
                           )}
                         </div>
@@ -577,6 +588,16 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({
                       </button>
                     );
                   })}
+
+                  {remainingCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((prev) => prev + RESULTS_PAGE_SIZE)}
+                      className="mt-1 py-2.5 px-4 rounded-lg bg-[var(--surface)] border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-xs font-mono font-semibold text-[var(--ink)] hard-shadow-sm touch-press"
+                    >
+                      Show more ({remainingCount} remaining)
+                    </button>
+                  )}
                 </div>
               )}
             </section>

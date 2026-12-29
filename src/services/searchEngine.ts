@@ -42,11 +42,37 @@ export interface SearchIndexItem {
   meta?: string;
   tag?: SemanticTag;
   payload: SearchActionPayload;
+  // Precomputed lowercase search fields for fast keystroke scoring
+  titleL: string;
+  subtitleL: string;
+  snippetL: string;
+  badgeL: string;
+  keywordsL: string;
+  titleWords: string[];
+  titleWordsClean: string[];
+  combinedL: string;
 }
+
+type RawSearchIndexItem = Omit<
+  SearchIndexItem,
+  | 'titleL'
+  | 'subtitleL'
+  | 'snippetL'
+  | 'badgeL'
+  | 'keywordsL'
+  | 'titleWords'
+  | 'titleWordsClean'
+  | 'combinedL'
+>;
 
 export interface ScoredSearchResult extends SearchIndexItem {
   score: number;
   reason?: string;
+}
+
+export interface SearchAndCountResult {
+  results: ScoredSearchResult[];
+  categoryCounts: Record<SearchCategory, number>;
 }
 
 export interface HighlightSegment {
@@ -64,16 +90,38 @@ export const SEARCH_CATEGORIES: Array<{ id: SearchCategory; label: string }> = [
   { id: 'reports', label: 'Reports' },
 ];
 
+function finalizeItem(raw: RawSearchIndexItem): SearchIndexItem {
+  const titleL = raw.title.toLowerCase();
+  const subtitleL = raw.subtitle.toLowerCase();
+  const snippetL = raw.snippet.toLowerCase();
+  const badgeL = raw.badge.toLowerCase();
+  const keywordsL = raw.keywords.join(' ').toLowerCase();
+  const titleWords = titleL.split(/\s+/).filter(Boolean);
+  const titleWordsClean = titleWords.map((w) => w.replace(/[^a-z0-9]/g, ''));
+
+  return {
+    ...raw,
+    titleL,
+    subtitleL,
+    snippetL,
+    badgeL,
+    keywordsL,
+    titleWords,
+    titleWordsClean,
+    combinedL: `${titleL} ${subtitleL} ${snippetL} ${badgeL} ${keywordsL}`,
+  };
+}
+
 export function buildSearchIndex(params: {
   decks: QuizDeck[];
   keeps: RecallKeep[];
   reports: SessionReport[];
 }): SearchIndexItem[] {
   const { decks, keeps, reports } = params;
-  const items: SearchIndexItem[] = [];
+  const rawItems: RawSearchIndexItem[] = [];
 
   // 1. Pages / Views
-  items.push(
+  rawItems.push(
     {
       id: 'page:studio',
       signalId: 'studio',
@@ -126,7 +174,7 @@ export function buildSearchIndex(params: {
   );
 
   // 2. Tools / Actions
-  items.push(
+  rawItems.push(
     {
       id: 'tool:paste_json',
       signalId: 'paste_json',
@@ -179,7 +227,7 @@ export function buildSearchIndex(params: {
 
   // 3. Decks & Questions
   for (const deck of decks) {
-    items.push({
+    rawItems.push({
       id: `deck:${deck.id}`,
       signalId: deck.id,
       type: 'deck',
@@ -200,7 +248,7 @@ export function buildSearchIndex(params: {
 
     deck.questions.forEach((q, idx) => {
       const detailParts = [q.trick_hint ? `Trick: ${q.trick_hint}` : '', q.explanation].filter(Boolean);
-      items.push({
+      rawItems.push({
         id: `question:${deck.id}:${q.id}:${idx}`,
         signalId: `${deck.id}:${q.id}`,
         type: 'question',
@@ -235,7 +283,7 @@ export function buildSearchIndex(params: {
   for (const keep of keeps) {
     const phaseLabel =
       keep.phase === 'during_pause' ? 'Pre-Answer Recall' : 'Post-Answer Reflection';
-    items.push({
+    rawItems.push({
       id: `keep:${keep.id}`,
       signalId: keep.id,
       type: 'keep',
@@ -261,7 +309,7 @@ export function buildSearchIndex(params: {
   // 5. Session Reports
   for (const report of reports) {
     const dateStr = new Date(report.completedAt).toLocaleDateString();
-    items.push({
+    rawItems.push({
       id: `report:${report.id}`,
       signalId: report.id,
       type: 'report',
@@ -285,15 +333,19 @@ export function buildSearchIndex(params: {
     });
   }
 
-  return items;
+  return rawItems.map(finalizeItem);
 }
 
-function getUsageBoost(item: SearchIndexItem, signals: Record<string, UsageSignal>): number {
+function getUsageBoost(
+  item: SearchIndexItem,
+  signals: Record<string, UsageSignal>,
+  nowMs: number
+): number {
   const signal = signals[`${item.type}:${item.signalId}`];
   if (!signal) return 0;
 
   const frequencyBoost = Math.min(signal.count * 8, 48);
-  const ageMs = Math.max(0, Date.now() - signal.lastAccessed);
+  const ageMs = Math.max(0, nowMs - signal.lastAccessed);
   const ageHours = ageMs / (1000 * 60 * 60);
 
   let recencyBoost = 0;
@@ -309,66 +361,71 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function scoreMatch(item: SearchIndexItem, rawQuery: string): number {
-  const query = rawQuery.trim().toLowerCase();
+function scoreMatch(
+  item: SearchIndexItem,
+  query: string,
+  tokens: string[],
+  boundaryRegex: RegExp | null
+): number {
   if (!query) return 0;
 
-  const title = item.title.toLowerCase();
-  const subtitle = item.subtitle.toLowerCase();
-  const snippet = item.snippet.toLowerCase();
-  const badge = item.badge.toLowerCase();
-  const keywordBlob = item.keywords.join(' ').toLowerCase();
+  const { titleL, subtitleL, snippetL, badgeL, keywordsL, titleWords, titleWordsClean, combinedL } = item;
 
   let score = 0;
 
-  // Full phrase priority
-  if (title === query) score += 1000;
-  else if (title.startsWith(query)) score += 420;
-  else if (new RegExp(`(^|\\s|[^a-z0-9])${escapeRegExp(query)}`).test(title)) score += 280;
-  else if (title.includes(query)) score += 190;
+  // Full phrase priority (guard RegExp behind cheap substring check)
+  if (titleL === query) {
+    score += 1000;
+  } else if (titleL.startsWith(query)) {
+    score += 420;
+  } else if (titleL.includes(query)) {
+    if (boundaryRegex && boundaryRegex.test(titleL)) {
+      score += 280;
+    } else {
+      score += 190;
+    }
+  }
 
-  if (badge === query) score += 160;
-  if (subtitle.includes(query)) score += 95;
-  if (snippet.includes(query)) score += 65;
-  else if (keywordBlob.includes(query)) score += 50;
+  if (badgeL === query) score += 160;
+  if (subtitleL.includes(query)) score += 95;
+  if (snippetL.includes(query)) score += 65;
+  else if (keywordsL.includes(query)) score += 50;
 
-  // Multi-token scoring
-  const tokens = query.split(/\s+/).filter(Boolean);
+  // Multi-token scoring using precomputed words
   if (tokens.length > 0) {
-    const combined = `${title} ${subtitle} ${snippet} ${badge} ${keywordBlob}`;
     let matchedTokenCount = 0;
 
     for (const token of tokens) {
       let tokenMatched = false;
 
-      if (title.split(/\s+/).some((w) => w.replace(/[^a-z0-9]/g, '') === token)) {
+      if (titleWordsClean.some((w) => w === token)) {
         score += 90;
         tokenMatched = true;
-      } else if (title.split(/\s+/).some((w) => w.startsWith(token))) {
+      } else if (titleWords.some((w) => w.startsWith(token))) {
         score += 65;
         tokenMatched = true;
-      } else if (title.includes(token)) {
+      } else if (titleL.includes(token)) {
         score += 45;
         tokenMatched = true;
       }
 
-      if (badge === token || badge.includes(token)) {
+      if (badgeL === token || badgeL.includes(token)) {
         score += 40;
         tokenMatched = true;
       }
-      if (subtitle.includes(token)) {
+      if (subtitleL.includes(token)) {
         score += 28;
         tokenMatched = true;
       }
-      if (snippet.includes(token)) {
+      if (snippetL.includes(token)) {
         score += 18;
         tokenMatched = true;
-      } else if (keywordBlob.includes(token)) {
+      } else if (keywordsL.includes(token)) {
         score += 14;
         tokenMatched = true;
       }
 
-      if (tokenMatched || combined.includes(token)) {
+      if (tokenMatched || combinedL.includes(token)) {
         matchedTokenCount += 1;
       }
     }
@@ -383,40 +440,8 @@ function scoreMatch(item: SearchIndexItem, rawQuery: string): number {
   return score;
 }
 
-export function searchIndex(
-  items: SearchIndexItem[],
-  query: string,
-  category: SearchCategory,
-  signals: Record<string, UsageSignal>
-): ScoredSearchResult[] {
-  const trimmed = query.trim();
-  if (!trimmed) return [];
-
-  const results: ScoredSearchResult[] = [];
-  for (const item of items) {
-    if (category !== 'all' && item.category !== category) continue;
-
-    const matchScore = scoreMatch(item, trimmed);
-    if (matchScore <= 0) continue;
-
-    const boost = getUsageBoost(item, signals);
-    results.push({
-      ...item,
-      score: matchScore + boost,
-    });
-  }
-
-  return results.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return a.title.localeCompare(b.title);
-  });
-}
-
-export function getCategoryCounts(
-  items: SearchIndexItem[],
-  query: string
-): Record<SearchCategory, number> {
-  const counts: Record<SearchCategory, number> = {
+export function createEmptyCategoryCounts(): Record<SearchCategory, number> {
+  return {
     all: 0,
     decks: 0,
     questions: 0,
@@ -425,17 +450,67 @@ export function getCategoryCounts(
     tools: 0,
     reports: 0,
   };
+}
 
-  if (!query.trim()) return counts;
+/**
+ * Single scoring pass that computes both per-category counts and
+ * sorted matching results for the active category.
+ */
+export function searchAndCount(
+  items: SearchIndexItem[],
+  rawQuery: string,
+  category: SearchCategory,
+  signals: Record<string, UsageSignal>
+): SearchAndCountResult {
+  const query = rawQuery.trim().toLowerCase();
+  const categoryCounts = createEmptyCategoryCounts();
+  if (!query) {
+    return { results: [], categoryCounts };
+  }
+
+  const tokens = query.split(/\s+/).filter(Boolean);
+  const boundaryRegex = new RegExp(`(^|\\s|[^a-z0-9])${escapeRegExp(query)}`);
+  const nowMs = Date.now();
+  const results: ScoredSearchResult[] = [];
 
   for (const item of items) {
-    if (scoreMatch(item, query) > 0) {
-      counts.all += 1;
-      counts[item.category] += 1;
+    const matchScore = scoreMatch(item, query, tokens, boundaryRegex);
+    if (matchScore <= 0) continue;
+
+    categoryCounts.all += 1;
+    categoryCounts[item.category] += 1;
+
+    if (category === 'all' || item.category === category) {
+      const boost = getUsageBoost(item, signals, nowMs);
+      results.push({
+        ...item,
+        score: matchScore + boost,
+      });
     }
   }
 
-  return counts;
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.title.localeCompare(b.title);
+  });
+
+  return { results, categoryCounts };
+}
+
+export function searchIndex(
+  items: SearchIndexItem[],
+  query: string,
+  category: SearchCategory,
+  signals: Record<string, UsageSignal>
+): ScoredSearchResult[] {
+  return searchAndCount(items, query, category, signals).results;
+}
+
+export function getCategoryCounts(
+  items: SearchIndexItem[],
+  query: string
+): Record<SearchCategory, number> {
+  return searchAndCount(items, query, 'all', {}).categoryCounts;
 }
 
 export function getHighlightSegments(text: string, query: string): HighlightSegment[] {
@@ -474,6 +549,7 @@ export function getQuickAccessItems(
 ): SearchIndexItem[] {
   const selected: SearchIndexItem[] = [];
   const seen = new Set<string>();
+  const nowMs = Date.now();
 
   const pushUnique = (item: SearchIndexItem | undefined) => {
     if (!item || seen.has(item.id)) return;
@@ -481,20 +557,17 @@ export function getQuickAccessItems(
     selected.push(item);
   };
 
-  // Primary navigation views
   pushUnique(items.find((i) => i.id === 'page:studio'));
   pushUnique(items.find((i) => i.id === 'page:quiz'));
   pushUnique(items.find((i) => i.id === 'page:vault'));
 
-  // Active deck
   if (activeDeckId) {
     pushUnique(items.find((i) => i.id === `deck:${activeDeckId}`));
   }
 
-  // Top most-used decks or keeps based on real usage signals
   const frequentItems = items
     .filter((i) => i.type === 'deck' || i.type === 'keep')
-    .map((item) => ({ item, boost: getUsageBoost(item, signals) }))
+    .map((item) => ({ item, boost: getUsageBoost(item, signals, nowMs) }))
     .filter(({ boost }) => boost > 0)
     .sort((a, b) => b.boost - a.boost)
     .map(({ item }) => item);
@@ -504,7 +577,6 @@ export function getQuickAccessItems(
     pushUnique(item);
   }
 
-  // Fill remaining slot(s) with real tools if under 6
   if (selected.length < 6) {
     pushUnique(items.find((i) => i.id === 'tool:paste_json'));
   }
@@ -523,6 +595,7 @@ export function getRecommendations(
 ): ScoredSearchResult[] {
   const candidates: ScoredSearchResult[] = [];
   const seen = new Set<string>();
+  const nowMs = Date.now();
 
   const triedDeckIds = new Set(reports.map((r) => r.deckId));
 
@@ -532,25 +605,22 @@ export function getRecommendations(
     candidates.push({ ...item, score, reason });
   };
 
-  // 1. Real frequently / recently accessed decks, questions, or keeps
   for (const item of items) {
     if (item.type === 'page') continue;
     const signal = signals[`${item.type}:${item.signalId}`];
     if (signal) {
-      const boost = getUsageBoost(item, signals);
+      const boost = getUsageBoost(item, signals, nowMs);
       const reason = signal.count >= 2 ? `Opened ${signal.count} times` : 'Recently accessed';
       addCandidate(item, 80 + boost, reason);
     }
   }
 
-  // 2. Untried decks (real decks without any session report)
   for (const item of items) {
     if (item.type === 'deck' && !triedDeckIds.has(item.signalId)) {
       addCandidate(item, 74, 'Untried deck');
     }
   }
 
-  // 3. Most recent saved keeps
   const recentKeeps = [...keeps].sort((a, b) => b.timestamp - a.timestamp).slice(0, 2);
   for (const keep of recentKeeps) {
     const found = items.find((i) => i.id === `keep:${keep.id}`);
@@ -559,7 +629,6 @@ export function getRecommendations(
     }
   }
 
-  // 4. High-yield TRICK / IMP questions from real decks
   let trickImpCount = 0;
   for (const item of items) {
     if (item.type === 'question' && (item.tag === 'TRICK' || item.tag === 'IMP')) {
