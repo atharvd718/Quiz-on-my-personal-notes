@@ -234,8 +234,8 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
         </div>
 
         {/* Search & Tag Filter Bar */}
-        <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[var(--border)]">
-          <div className="relative flex-1">
+        <div className="flex flex-col gap-2 pt-2 border-t border-[var(--border)]">
+          <div className="relative w-full">
             <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-[var(--ink-muted)]" />
             <input
               type="text"
@@ -246,7 +246,7 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(['ALL', 'TRICK', 'IMP', 'DEF', 'CONCEPT'] as const).map((tag) => (
               <button
                 key={tag}
@@ -340,7 +340,7 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
                       {keep.phase === 'during_pause'
                         ? 'Pre-Answer Recall (Spoken Aloud)'
                         : 'Post-Answer Synthesis'}
-                      {keep.recallPauseSeconds && ` · ${keep.recallPauseSeconds}s Pause`}
+                      {(keep.recallPauseSeconds ?? 0) > 0 && ` · ${keep.recallPauseSeconds}s Pause`}
                     </span>
                     <p className="font-medium">{keep.transcriptText}</p>
                   </div>
