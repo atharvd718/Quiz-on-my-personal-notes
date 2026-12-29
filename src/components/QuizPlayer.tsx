@@ -1,22 +1,33 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Pause, Play, Mic, Clock, ArrowRight, CheckCircle2, XCircle, Lightbulb, AlertTriangle, Eye, ShieldAlert, Sparkles } from 'lucide-react';
+import { Pause, Play, Mic, Clock, ArrowRight, CheckCircle2, XCircle, Lightbulb, AlertTriangle, Eye, ShieldAlert } from 'lucide-react';
 import { QuizDeck, QuizQuestion, QuestionAttempt, RecallKeep, SessionReport } from '../types/quiz';
 import { VoiceKeepRecorder } from './VoiceKeepRecorder';
 
 interface QuizPlayerProps {
   deck: QuizDeck;
+  initialQuestionIndex?: number;
+  disabled?: boolean;
   onFinishQuiz: (report: SessionReport) => void;
   onExitQuiz: () => void;
   onShowToast: (text: string, type: 'success' | 'error' | 'info') => void;
 }
 
+function getSafeIndex(index: number | undefined, length: number): number {
+  if (length <= 0) return 0;
+  if (typeof index !== 'number' || Number.isNaN(index)) return 0;
+  return Math.min(Math.max(0, Math.floor(index)), length - 1);
+}
+
 export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   deck,
+  initialQuestionIndex = 0,
+  disabled = false,
   onFinishQuiz,
-  onExitQuiz,
   onShowToast,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(() =>
+    getSafeIndex(initialQuestionIndex, deck.questions.length)
+  );
   const currentQuestion: QuizQuestion = deck.questions[currentIndex] || deck.questions[0];
 
   // Timing states
@@ -44,6 +55,11 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   // Timers
   const questionTimerRef = useRef<any>(null);
   const pauseTimerRef = useRef<any>(null);
+
+  // Sync safely if deck or requested initialQuestionIndex changes without remount
+  useEffect(() => {
+    setCurrentIndex(getSafeIndex(initialQuestionIndex, deck.questions.length));
+  }, [deck.id, deck.questions.length, initialQuestionIndex]);
 
   // Initialize per-question state
   useEffect(() => {
@@ -104,13 +120,23 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
     };
   }, [isPaused]);
 
-  // Keyboard shortcut listener
+  // Keyboard shortcut listener (disabled when Search or Settings overlay is open)
   useEffect(() => {
+    if (disabled) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if typing inside an input or textarea (like the voice keep modal)
+      // Never intercept system/browser combos (e.g., Ctrl/Cmd+K, Ctrl/Cmd+V)
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      // Ignore if typing inside an input, textarea, select, or contentEditable
+      const target = e.target as HTMLElement | null;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
       ) {
         return;
       }
@@ -147,7 +173,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPaused, isAnswered, isKeepModalOpen, selectedOption]);
+  }, [disabled, isPaused, isAnswered, isKeepModalOpen, selectedOption]);
 
   const togglePause = () => {
     if (isAnswered) return;
@@ -233,23 +259,23 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   const getTagColorClass = (tag: string) => {
     switch (tag) {
       case 'TRICK':
-        return 'bg-[#EBF3EA] text-[#2D5A27] border-[#2D5A27]';
+        return 'bg-[var(--accent-forest-light)] text-[var(--accent-forest)] border-[var(--accent-forest)]';
       case 'IMP':
-        return 'bg-[#F8EBE8] text-[#C84B31] border-[#C84B31]';
+        return 'bg-[var(--accent-terracotta-light)] text-[var(--accent-terracotta)] border-[var(--accent-terracotta)]';
       case 'DEF':
-        return 'bg-[#E9F1F7] text-[#1D5C8A] border-[#1D5C8A]';
+        return 'bg-[var(--accent-sapphire-light)] text-[var(--accent-sapphire)] border-[var(--accent-sapphire)]';
       default:
-        return 'bg-[#F4EEF7] text-[#674375] border-[#674375]';
+        return 'bg-[var(--accent-plum-light)] text-[var(--accent-plum)] border-[var(--accent-plum)]';
     }
   };
 
   return (
     <div className="flex flex-col gap-4 pb-16 animate-in fade-in">
       {/* HEADER TELEMETRY BAR */}
-      <div className="bg-[#FAF8F5] border border-[#DCD5C7] rounded-xl p-3.5 hard-shadow flex items-center justify-between gap-2">
+      <div className="bg-[var(--surface-card)] border border-[var(--border)] rounded-xl p-3.5 hard-shadow flex items-center justify-between gap-2">
         {/* Progress pill & Tag */}
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs font-bold px-2 py-1 rounded bg-[#F2ECE1] border border-[#1A1917] text-[#1A1917] tabular-nums">
+          <span className="font-mono text-xs font-bold px-2 py-1 rounded bg-[var(--surface)] border border-[var(--border-strong)] text-[var(--ink)] tabular-nums">
             Q {String(currentIndex + 1).padStart(2, '0')} / {String(deck.questions.length).padStart(2, '0')}
           </span>
           <span
@@ -264,7 +290,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
         {/* Dual-State Clock */}
         <div className="flex items-center gap-2">
           {isOvertime ? (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F8EBE8] border border-[#C84B31] text-[#C84B31] font-mono font-bold text-xs tabular-nums animate-pulse">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--accent-terracotta-light)] border border-[var(--accent-terracotta)] text-[var(--accent-terracotta)] font-mono font-bold text-xs tabular-nums animate-pulse">
               <AlertTriangle className="w-3.5 h-3.5" />
               <span>+{formatClock(overtimeSeconds)} Overtime</span>
             </div>
@@ -272,11 +298,11 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
             <div
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-mono font-bold text-xs tabular-nums transition-colors ${
                 timeRemaining <= 10
-                  ? 'bg-[#F8EBE8] text-[#C84B31] border-[#C84B31]'
-                  : 'bg-[#F2ECE1] text-[#1A1917] border-[#DCD5C7]'
+                  ? 'bg-[var(--accent-terracotta-light)] text-[var(--accent-terracotta)] border-[var(--accent-terracotta)]'
+                  : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)]'
               }`}
             >
-              <Clock className="w-3.5 h-3.5 text-[#5C5852]" />
+              <Clock className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
               <span>{formatClock(timeRemaining)}</span>
             </div>
           )}
@@ -288,8 +314,8 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
               title={isPaused ? 'Resume Quiz (Spacebar)' : 'Pause to Recall (Spacebar)'}
               className={`p-1.5 rounded-md border hard-shadow-sm touch-press transition-all flex items-center gap-1 text-xs font-mono font-medium ${
                 isPaused
-                  ? 'bg-[#2D5A27] text-[#FAF8F5] border-[#2D5A27]'
-                  : 'bg-[#FAF8F5] text-[#1A1917] border-[#1A1917] hover:bg-[#F2ECE1]'
+                  ? 'bg-[var(--accent-forest)] text-[var(--on-accent)] border-[var(--accent-forest)]'
+                  : 'bg-[var(--surface-card)] text-[var(--ink)] border-[var(--border-strong)] hover:bg-[var(--surface)]'
               }`}
             >
               {isPaused ? (
@@ -310,16 +336,16 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
 
       {/* PAUSE STATUS BANNER */}
       {isPaused && (
-        <div className="p-3 rounded-lg bg-[#EBF3EA] border border-[#2D5A27] text-[#2D5A27] flex items-center justify-between text-xs font-mono animate-in fade-in">
+        <div className="p-3 rounded-lg bg-[var(--accent-forest-light)] border border-[var(--accent-forest)] text-[var(--accent-forest)] flex items-center justify-between gap-2 text-xs font-mono animate-in fade-in">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#2D5A27] animate-ping" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-forest)] animate-ping" />
             <span>
               Recall Pause Active: <strong>{formatClock(recallPauseSeconds)}</strong>
             </span>
           </div>
           <button
             onClick={() => setIsKeepModalOpen(true)}
-            className="px-2.5 py-1 bg-[#2D5A27] text-[#FAF8F5] rounded text-[11px] font-bold touch-press flex items-center gap-1"
+            className="px-2.5 py-1 bg-[var(--accent-forest)] text-[var(--on-accent)] rounded text-[11px] font-bold touch-press flex items-center gap-1 shrink-0"
           >
             <Mic className="w-3 h-3" />
             <span>Speak Aloud (V)</span>
@@ -328,12 +354,12 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
       )}
 
       {/* QUESTION PROMPT CARD */}
-      <div className="bg-[#FAF8F5] border-2 border-[#1A1917] rounded-xl p-5 hard-shadow flex flex-col gap-3">
-        <div className="text-[11px] font-mono text-[#5C5852] flex items-center justify-between">
+      <div className="bg-[var(--surface-card)] border-2 border-[var(--border-strong)] rounded-xl p-5 hard-shadow flex flex-col gap-3">
+        <div className="text-[11px] font-mono text-[var(--ink-muted)] flex items-center justify-between">
           <span>Active Retrieval Target</span>
           <span>Rec. Time: {currentQuestion.recommended_seconds}s</span>
         </div>
-        <h3 className="font-serif font-bold text-lg text-[#1A1917] leading-relaxed select-text">
+        <h3 className="font-serif font-bold text-lg text-[var(--ink)] leading-relaxed select-text">
           {currentQuestion.question}
         </h3>
       </div>
@@ -342,27 +368,27 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
       <div className="relative">
         {/* Anti-Hint Frosted Curtain when Paused */}
         {isPaused && (
-          <div className="absolute inset-0 z-20 backdrop-blur-md bg-[#FAF8F5]/85 border-2 border-dashed border-[#2D5A27] rounded-xl flex flex-col items-center justify-center p-6 text-center animate-in fade-in">
-            <div className="w-12 h-12 rounded-full bg-[#EBF3EA] border border-[#2D5A27] flex items-center justify-center text-[#2D5A27] mb-2 hard-shadow-sm">
+          <div className="absolute inset-0 z-20 backdrop-blur-md bg-[var(--card-translucent)] border-2 border-dashed border-[var(--accent-forest)] rounded-xl flex flex-col items-center justify-center p-6 text-center animate-in fade-in">
+            <div className="w-12 h-12 rounded-full bg-[var(--accent-forest-light)] border border-[var(--accent-forest)] flex items-center justify-center text-[var(--accent-forest)] mb-2 hard-shadow-sm">
               <ShieldAlert className="w-6 h-6" />
             </div>
-            <h4 className="font-serif font-bold text-base text-[#1A1917] mb-1">
+            <h4 className="font-serif font-bold text-base text-[var(--ink)] mb-1">
               Recall Mode Active
             </h4>
-            <p className="text-xs text-[#5C5852] max-w-xs font-serif leading-relaxed mb-4">
+            <p className="text-xs text-[var(--ink-muted)] max-w-xs font-serif leading-relaxed mb-4">
               Reconstruct the concept, formulas, and your <strong>[{currentQuestion.tag}]</strong> purely from memory before looking at passive multiple-choice hints.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 onClick={() => setIsKeepModalOpen(true)}
-                className="px-3.5 py-2 bg-[#2D5A27] text-[#FAF8F5] rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press"
+                className="px-3.5 py-2 bg-[var(--accent-forest)] text-[var(--on-accent)] rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press"
               >
                 <Mic className="w-3.5 h-3.5" />
                 <span>Dictate Thought (V)</span>
               </button>
               <button
                 onClick={togglePause}
-                className="px-3.5 py-2 bg-[#F9F7F4] border border-[#1A1917] text-[#1A1917] rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press"
+                className="px-3.5 py-2 bg-[var(--canvas)] border border-[var(--border-strong)] text-[var(--ink)] rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 hard-shadow-sm touch-press"
               >
                 <Eye className="w-3.5 h-3.5" />
                 <span>Reveal Options (Space)</span>
@@ -383,17 +409,17 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
             const isCorrect = idx === currentQuestion.correct_index;
 
             let cardStyle =
-              'bg-[#FAF8F5] border-[#DCD5C7] text-[#1A1917] hover:border-[#1A1917] hover:bg-[#F2ECE1]';
+              'bg-[var(--surface-card)] border-[var(--border)] text-[var(--ink)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]';
 
             if (isAnswered) {
               if (isCorrect) {
                 cardStyle =
-                  'bg-[#EBF3EA] border-2 border-[#2D5A27] text-[#1A1917] font-semibold';
+                  'bg-[var(--accent-forest-light)] border-2 border-[var(--accent-forest)] text-[var(--ink)] font-semibold';
               } else if (isSelected && !isCorrect) {
                 cardStyle =
-                  'bg-[#F8EBE8] border-2 border-[#C84B31] text-[#1A1917]';
+                  'bg-[var(--accent-terracotta-light)] border-2 border-[var(--accent-terracotta)] text-[var(--ink)]';
               } else {
-                cardStyle = 'bg-[#FAF8F5] border-[#DCD5C7] text-[#8E8980] opacity-60';
+                cardStyle = 'bg-[var(--surface-card)] border-[var(--border)] text-[var(--ink-faint)] opacity-60';
               }
             }
 
@@ -407,10 +433,10 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
                 <span
                   className={`w-6 h-6 rounded-md font-mono text-xs font-bold flex items-center justify-center shrink-0 border ${
                     isAnswered && isCorrect
-                      ? 'bg-[#2D5A27] text-[#FAF8F5] border-[#2D5A27]'
+                      ? 'bg-[var(--accent-forest)] text-[var(--on-accent)] border-[var(--accent-forest)]'
                       : isAnswered && isSelected && !isCorrect
-                      ? 'bg-[#C84B31] text-[#FAF8F5] border-[#C84B31]'
-                      : 'bg-[#F2ECE1] text-[#1A1917] border-[#1A1917]'
+                      ? 'bg-[var(--accent-terracotta)] text-[var(--on-accent)] border-[var(--accent-terracotta)]'
+                      : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border-strong)]'
                   }`}
                 >
                   {letter}
@@ -421,10 +447,10 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
                 </span>
 
                 {isAnswered && isCorrect && (
-                  <CheckCircle2 className="w-5 h-5 text-[#2D5A27] shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-5 h-5 text-[var(--accent-forest)] shrink-0 mt-0.5" />
                 )}
                 {isAnswered && isSelected && !isCorrect && (
-                  <XCircle className="w-5 h-5 text-[#C84B31] shrink-0 mt-0.5" />
+                  <XCircle className="w-5 h-5 text-[var(--accent-terracotta)] shrink-0 mt-0.5" />
                 )}
               </button>
             );
@@ -437,35 +463,35 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
         <div className="flex flex-col gap-3 animate-in fade-in slide-in-from-bottom-2">
           {/* Author's Trick / Mnemonic Callout */}
           {currentQuestion.trick_hint && (
-            <div className="p-4 rounded-xl bg-[#EBF3EA] border-2 border-[#2D5A27] hard-shadow flex flex-col gap-1.5 text-[#1A1917]">
-              <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-[#2D5A27]">
+            <div className="p-4 rounded-xl bg-[var(--accent-forest-light)] border-2 border-[var(--accent-forest)] hard-shadow flex flex-col gap-1.5 text-[var(--ink)]">
+              <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-[var(--accent-forest)]">
                 <Lightbulb className="w-4 h-4" />
                 <span>AUTHOR'S [{currentQuestion.tag}] TRICK &amp; MNEMONIC</span>
               </div>
-              <p className="font-serif text-sm leading-relaxed italic text-[#1A1917]">
+              <p className="font-serif text-sm leading-relaxed italic text-[var(--ink)]">
                 {currentQuestion.trick_hint}
               </p>
             </div>
           )}
 
           {/* Explanation Callout */}
-          <div className="p-4 rounded-xl bg-[#F2ECE1] border border-[#1A1917] hard-shadow flex flex-col gap-1.5 text-[#1A1917]">
-            <span className="text-xs font-mono font-bold text-[#5C5852]">
+          <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] hard-shadow flex flex-col gap-1.5 text-[var(--ink)]">
+            <span className="text-xs font-mono font-bold text-[var(--ink-muted)]">
               PEDAGOGICAL EXPLANATION:
             </span>
-            <p className="text-xs font-sans text-[#1A1917] leading-relaxed">
+            <p className="text-xs font-sans text-[var(--ink)] leading-relaxed">
               {currentQuestion.explanation}
             </p>
           </div>
 
           {/* Spoken Keeps Recorded for this Q */}
           {currentQuestionKeeps.length > 0 && (
-            <div className="p-3 rounded-lg bg-[#FAF8F5] border border-[#2D5A27] text-xs font-mono flex flex-col gap-1">
-              <span className="font-bold text-[#2D5A27]">
+            <div className="p-3 rounded-lg bg-[var(--surface-card)] border border-[var(--accent-forest)] text-xs font-mono flex flex-col gap-1">
+              <span className="font-bold text-[var(--accent-forest)]">
                 Captured Voice Keeps ({currentQuestionKeeps.length}):
               </span>
               {currentQuestionKeeps.map((k) => (
-                <p key={k.id} className="text-[#5C5852] font-sans italic">
+                <p key={k.id} className="text-[var(--ink-muted)] font-sans italic">
                   "{k.transcriptText}"
                 </p>
               ))}
@@ -476,15 +502,15 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <button
               onClick={() => setIsKeepModalOpen(true)}
-              className="px-3.5 py-2.5 rounded-lg bg-[#FAF8F5] border border-[#1A1917] text-[#1A1917] text-xs font-mono font-medium flex items-center gap-2 hard-shadow-sm touch-press hover:bg-[#F2ECE1]"
+              className="px-3.5 py-2.5 rounded-lg bg-[var(--surface-card)] border border-[var(--border-strong)] text-[var(--ink)] text-xs font-mono font-medium flex items-center gap-2 hard-shadow-sm touch-press hover:bg-[var(--surface)]"
             >
-              <Mic className="w-4 h-4 text-[#C84B31]" />
+              <Mic className="w-4 h-4 text-[var(--accent-terracotta)]" />
               <span>Record Post-Answer Keep (V)</span>
             </button>
 
             <button
               onClick={handleNextQuestion}
-              className="px-5 py-2.5 rounded-lg bg-[#1A1917] text-[#FAF8F5] text-xs font-mono font-bold flex items-center gap-2 hard-shadow touch-press hover:bg-[#C84B31] transition-colors ml-auto"
+              className="px-5 py-2.5 rounded-lg bg-[var(--ink)] text-[var(--on-accent)] text-xs font-mono font-bold flex items-center gap-2 hard-shadow touch-press hover:bg-[var(--accent-terracotta)] transition-colors ml-auto"
             >
               <span>
                 {currentIndex + 1 < deck.questions.length
@@ -518,7 +544,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
           <button
             onClick={() => setIsKeepModalOpen(true)}
             title="Speak & Store Keep (V key)"
-            className="px-3.5 py-2.5 bg-[#C84B31] text-[#FAF8F5] rounded-full hard-shadow flex items-center gap-2 text-xs font-mono font-bold touch-press border border-[#1A1917] hover:scale-105 transition-transform"
+            className="px-3.5 py-2.5 bg-[var(--accent-terracotta)] text-[var(--on-accent)] rounded-full hard-shadow flex items-center gap-2 text-xs font-mono font-bold touch-press border border-[var(--border-strong)] hover:scale-105 transition-transform"
           >
             <Mic className="w-4 h-4" />
             <span className="hidden sm:inline">Keep (V)</span>

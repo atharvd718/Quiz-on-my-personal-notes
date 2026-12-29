@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Key, CheckCircle, Database, Mic, ShieldAlert, RefreshCw } from 'lucide-react';
+import { X, Key, CheckCircle, Database } from 'lucide-react';
 import { getApiKeyOverride, setApiKeyOverride, exportFullBackupJSON, importFullBackupJSON } from '../services/storageService';
 
 interface SettingsModalProps {
@@ -54,17 +54,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#1A1917]/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-      <div className="w-full max-w-md bg-[#FAF8F5] border-2 border-[#1A1917] rounded-xl hard-shadow p-5 flex flex-col gap-4 text-[#1A1917] max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-[var(--overlay-scrim)] backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+      <div className="w-full max-w-md bg-[var(--surface-card)] border-2 border-[var(--border-strong)] rounded-xl hard-shadow p-5 flex flex-col gap-4 text-[var(--ink)] max-h-[90vh] overflow-y-auto">
         {/* Title */}
-        <div className="flex items-center justify-between border-b border-[#DCD5C7] pb-3">
+        <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
           <div className="flex items-center gap-2">
-            <Key className="w-5 h-5 text-[#C84B31]" />
+            <Key className="w-5 h-5 text-[var(--accent-terracotta)]" />
             <h2 className="font-serif font-bold text-lg">Engine Settings</h2>
           </div>
           <button
             onClick={onClose}
-            className="text-[#5C5852] hover:text-[#1A1917] p-1 rounded-md touch-press"
+            className="text-[var(--ink-muted)] hover:text-[var(--ink)] p-1 rounded-md touch-press"
           >
             <X className="w-4 h-4" />
           </button>
@@ -72,15 +72,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
 
         {/* Gemini API Key Configuration */}
         <div className="flex flex-col gap-2">
-          <label className="text-xs font-mono font-semibold flex items-center justify-between">
+          <label className="text-xs font-mono font-semibold flex items-center justify-between gap-2 flex-wrap">
             <span>Gemini API Key</span>
             {defaultEnvKeyPresent && (
-              <span className="text-[10px] text-[#2D5A27] bg-[#EBF3EA] px-1.5 py-0.5 rounded border border-[#2D5A27]/30 flex items-center gap-1 font-mono">
+              <span className="text-[10px] text-[var(--accent-forest)] bg-[var(--accent-forest-light)] px-1.5 py-0.5 rounded border border-[var(--accent-forest-border)] flex items-center gap-1 font-mono">
                 <CheckCircle className="w-3 h-3" /> VITE_GEMINI_API_KEY Configured
               </span>
             )}
           </label>
-          <p className="text-xs text-[#5C5852] font-sans">
+          <p className="text-xs text-[var(--ink-muted)] font-sans">
             By default, Quiz on Notes uses the configured key in your `.env` file. You can also specify an override key here:
           </p>
           <input
@@ -88,12 +88,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder="AIzaSy... (leave blank to use .env key)"
-            className="w-full p-2.5 rounded-lg border border-[#DCD5C7] bg-[#F2ECE1] font-mono text-xs text-[#1A1917] focus:outline-none focus:border-[#1A1917]"
+            className="w-full p-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none focus:border-[var(--border-strong)]"
           />
           <div className="flex justify-end">
             <button
               onClick={handleSaveKey}
-              className="px-3 py-1.5 bg-[#1A1917] text-[#FAF8F5] rounded-md text-xs font-mono font-medium hard-shadow-sm touch-press"
+              className="px-3 py-1.5 bg-[var(--ink)] text-[var(--on-accent)] rounded-md text-xs font-mono font-medium hard-shadow-sm touch-press"
             >
               Save Key
             </button>
@@ -101,15 +101,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
         </div>
 
         {/* Offline & Audio Capabilities */}
-        <div className="p-3 rounded-lg bg-[#F2ECE1] border border-[#DCD5C7] flex flex-col gap-2 text-xs">
-          <div className="font-mono font-semibold text-[#1A1917] flex items-center gap-1.5">
-            <Database className="w-4 h-4 text-[#2D5A27]" />
+        <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex flex-col gap-2 text-xs">
+          <div className="font-mono font-semibold text-[var(--ink)] flex items-center gap-1.5">
+            <Database className="w-4 h-4 text-[var(--accent-forest)]" />
             <span>Persistence &amp; Hardware Status</span>
           </div>
-          <ul className="text-[11px] font-mono text-[#5C5852] space-y-1">
+          <ul className="text-[11px] font-mono text-[var(--ink-muted)] space-y-1">
             <li className="flex items-center justify-between">
               <span>Speech Recognition API:</span>
-              <span className="text-[#2D5A27] font-bold">
+              <span className="text-[var(--accent-forest)] font-bold">
                 {typeof window !== 'undefined' &&
                 ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
                   ? 'Supported'
@@ -118,30 +118,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
             </li>
             <li className="flex items-center justify-between">
               <span>IndexedDB Audio Storage:</span>
-              <span className="text-[#2D5A27] font-bold">Active</span>
+              <span className="text-[var(--accent-forest)] font-bold">Active</span>
             </li>
             <li className="flex items-center justify-between">
               <span>Mobile PWA Ready:</span>
-              <span className="text-[#2D5A27] font-bold">9:16 Portrait</span>
+              <span className="text-[var(--accent-forest)] font-bold">9:16 Portrait</span>
             </li>
           </ul>
         </div>
 
         {/* Data Backup & Restore */}
-        <div className="flex flex-col gap-2 border-t border-[#DCD5C7] pt-3">
+        <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-3">
           <label className="text-xs font-mono font-semibold flex items-center justify-between">
             <span>Decks &amp; Keeps Backup</span>
           </label>
           <div className="flex gap-2">
             <button
               onClick={handleExportBackup}
-              className="flex-1 py-1.5 px-2 bg-[#F9F7F4] border border-[#1A1917] rounded-md text-xs font-mono font-medium hover:bg-[#F2ECE1] touch-press text-center"
+              className="flex-1 py-1.5 px-2 bg-[var(--canvas)] border border-[var(--border-strong)] rounded-md text-xs font-mono font-medium text-[var(--ink)] hover:bg-[var(--surface)] touch-press text-center"
             >
               Export JSON Backup
             </button>
             <button
               onClick={() => setShowBackupArea(!showBackupArea)}
-              className="flex-1 py-1.5 px-2 bg-[#F9F7F4] border border-[#1A1917] rounded-md text-xs font-mono font-medium hover:bg-[#F2ECE1] touch-press text-center"
+              className="flex-1 py-1.5 px-2 bg-[var(--canvas)] border border-[var(--border-strong)] rounded-md text-xs font-mono font-medium text-[var(--ink)] hover:bg-[var(--surface)] touch-press text-center"
             >
               Import Backup
             </button>
@@ -154,11 +154,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
                 onChange={(e) => setBackupInput(e.target.value)}
                 placeholder="Paste exported JSON here..."
                 rows={3}
-                className="w-full p-2 rounded border border-[#DCD5C7] text-xs font-mono bg-[#FAF8F5]"
+                className="w-full p-2 rounded border border-[var(--border)] text-xs font-mono bg-[var(--surface-card)] text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none focus:border-[var(--border-strong)]"
               />
               <button
                 onClick={handleImportBackup}
-                className="py-1.5 bg-[#2D5A27] text-white rounded text-xs font-mono font-medium touch-press"
+                className="py-1.5 bg-[var(--accent-forest)] text-[var(--on-accent)] rounded text-xs font-mono font-medium touch-press"
               >
                 Restore from JSON
               </button>
@@ -167,10 +167,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
         </div>
 
         {/* Close Button */}
-        <div className="border-t border-[#DCD5C7] pt-2 flex justify-end">
+        <div className="border-t border-[var(--border)] pt-2 flex justify-end">
           <button
             onClick={onClose}
-            className="px-4 py-1.5 bg-[#F2ECE1] hover:bg-[#E8DFC8] border border-[#1A1917] rounded-md text-xs font-mono font-medium touch-press"
+            className="px-4 py-1.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-strong)] rounded-md text-xs font-mono font-medium text-[var(--ink)] touch-press"
           >
             Close
           </button>

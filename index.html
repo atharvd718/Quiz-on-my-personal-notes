@@ -7,7 +7,24 @@
     <meta name="theme-color" content="#F9F7F4" />
     <meta name="description" content="Quiz on your personalized notes with your tricks and keeps. High-speed active recall studio with voice capture and AI synthesis." />
     <link rel="manifest" href="/manifest.json" />
-    
+    <script>
+      (function () {
+        try {
+          var key = 'quiz_on_notes_display_mode_v1';
+          var mode = localStorage.getItem(key);
+          if (mode !== 'light' && mode !== 'dark' && mode !== 'eye') {
+            mode = 'light';
+          }
+          document.documentElement.setAttribute('data-theme', mode);
+          var colors = { light: '#F9F7F4', dark: '#161513', eye: '#EFE3C8' };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', colors[mode]);
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      })();
+    </script>
+
     <!-- Google Fonts: Newsreader, JetBrains Mono, Plus Jakarta Sans -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,7 +32,7 @@
 
     <title>Quiz on Notes — Active Recall & Voice Synthesis</title>
   </head>
-  <body class="bg-[#F9F7F4] text-[#1A1917] antialiased selection:bg-[#C84B31]/15 selection:text-[#1A1917] min-h-dvh">
+  <body class="bg-[var(--canvas)] text-[var(--ink)] antialiased selection:bg-[var(--selection-bg)] selection:text-[var(--ink)] min-h-dvh">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

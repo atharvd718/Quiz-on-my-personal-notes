@@ -1,13 +1,36 @@
 import { QuizDeck, RecallKeep, SessionReport } from '../types/quiz';
 import { SAMPLE_DECKS } from '../data/sampleDecks';
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   DECKS: 'quiz_on_notes_decks_v1',
   REPORTS: 'quiz_on_notes_reports_v1',
   KEEPS: 'quiz_on_notes_keeps_v1',
   ACTIVE_DECK_ID: 'quiz_on_notes_active_deck_v1',
   API_KEY_OVERRIDE: 'quiz_on_notes_gemini_key_override',
+  DISPLAY_MODE: 'quiz_on_notes_display_mode_v1',
+  RECENT_SEARCHES: 'quiz_on_notes_recent_searches_v1',
+  USAGE_SIGNALS: 'quiz_on_notes_usage_v1',
 };
+
+export type DisplayMode = 'light' | 'dark' | 'eye';
+
+export type UsageSignalType =
+  | 'deck'
+  | 'question'
+  | 'keep'
+  | 'page'
+  | 'tool'
+  | 'report'
+  | 'search';
+
+export interface UsageSignal {
+  id: string;
+  type: UsageSignalType;
+  count: number;
+  lastAccessed: number;
+}
+
+const MAX_RECENT_SEARCHES = 12;
 
 // --- IndexedDB for Audio Blobs ---
 const DB_NAME = 'QuizOnNotes_AudioDB';
@@ -166,7 +189,12 @@ export function getStoredReports(): SessionReport[] {
 export function saveReport(report: SessionReport): void {
   try {
     const reports = getStoredReports();
-    reports.unshift(report);
+    const existingIndex = reports.findIndex(r => r.id === report.id);
+    if (existingIndex >= 0) {
+      reports[existingIndex] = report;
+    } else {
+      reports.unshift(report);
+    }
     localStorage.setItem(STORAGE_KEYS.REPORTS, JSON.stringify(reports));
 
     // Also persist any keeps from this report into the keeps vault
@@ -260,3 +288,100 @@ export function importFullBackupJSON(jsonStr: string): { success: boolean; messa
     return { success: false, message: e?.message || 'Failed to parse backup JSON' };
   }
 }
+
+// --- Display Mode Persistence ---
+
+export function getStoredDisplayMode(): DisplayMode {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.DISPLAY_MODE);
+    if (raw === 'light' || raw === 'dark' || raw === 'eye') {
+      return raw;
+    }
+    return 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function saveDisplayMode(mode: DisplayMode): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.DISPLAY_MODE, mode);
+  } catch (e) {
+    console.warn('Failed to save display mode', e);
+  }
+}
+
+// --- Universal Search Persistence ---
+
+export function getRecentSearches(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.RECENT_SEARCHES);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentSearch(query: string): string[] {
+  const cleaned = query.trim();
+  if (!cleaned) return getRecentSearches();
+  try {
+    const current = getRecentSearches();
+    const deduped = current.filter(
+      (item) => item.toLowerCase() !== cleaned.toLowerCase()
+    );
+    const updated = [cleaned, ...deduped].slice(0, MAX_RECENT_SEARCHES);
+    localStorage.setItem(STORAGE_KEYS.RECENT_SEARCHES, JSON.stringify(updated));
+    return updated;
+  } catch (e) {
+    console.warn('Failed to save recent search', e);
+    return getRecentSearches();
+  }
+}
+
+export function clearRecentSearches(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.RECENT_SEARCHES);
+  } catch (e) {
+    console.warn('Failed to clear recent searches', e);
+  }
+}
+
+export function getUsageSignals(): Record<string, UsageSignal> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.USAGE_SIGNALS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, UsageSignal>;
+  } catch {
+    return {};
+  }
+}
+
+export function recordUsageSignal(id: string, type: UsageSignalType): Record<string, UsageSignal> {
+  const trimmedId = id.trim();
+  if (!trimmedId) return getUsageSignals();
+  try {
+    const signals = getUsageSignals();
+    const key = `${type}:${trimmedId}`;
+    const existing = signals[key];
+    signals[key] = {
+      id: trimmedId,
+      type,
+      count: (existing?.count || 0) + 1,
+      lastAccessed: Date.now(),
+    };
+    localStorage.setItem(STORAGE_KEYS.USAGE_SIGNALS, JSON.stringify(signals));
+    return signals;
+  } catch (e) {
+    console.warn('Failed to record usage signal', e);
+    return getUsageSignals();
+  }
+}
+
