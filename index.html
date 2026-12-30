@@ -4,7 +4,28 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23C84B31'/><text x='50' y='68' font-size='60' text-anchor='middle' fill='%23F9F7F4' font-family='serif' font-weight='bold'>Q</text></svg>" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#F9F7F4" />
+    <meta name="theme-color" content="#F5F0E6" />
+    <script>
+      (function () {
+        var metaColors = {
+          'eye-protection': '#F5F0E6',
+          'light': '#F7F6F2',
+          'dark': '#161514'
+        };
+        var mode = 'eye-protection';
+        try {
+          var stored = localStorage.getItem('site-display-mode');
+          if (stored === 'eye-protection' || stored === 'light' || stored === 'dark') {
+            mode = stored;
+          }
+        } catch (e) {}
+        var root = document.documentElement;
+        root.setAttribute('data-theme', mode);
+        root.style.colorScheme = mode === 'dark' ? 'dark' : 'light';
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', metaColors[mode]);
+      })();
+    </script>
     <meta name="description" content="Quiz on your personalized notes with your tricks and keeps. High-speed active recall studio with voice capture and AI synthesis." />
     <link rel="manifest" href="/manifest.json" />
     
@@ -15,7 +36,7 @@
 
     <title>Quiz on Notes — Active Recall & Voice Synthesis</title>
   </head>
-  <body class="bg-[#F9F7F4] text-[#1A1917] antialiased selection:bg-[#C84B31]/15 selection:text-[#1A1917] min-h-dvh">
+  <body class="antialiased min-h-dvh">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
