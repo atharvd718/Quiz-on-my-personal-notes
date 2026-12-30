@@ -1,5 +1,5 @@
 import React from 'react';
-import { PenTool, PlayCircle, BookOpen, Settings, Sparkles } from 'lucide-react';
+import { PenTool, PlayCircle, BookOpen, Settings } from 'lucide-react';
 import { QuizDeck } from '../types/quiz';
 
 interface HeaderProps {
@@ -28,7 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="min-w-0">
             <h1 className="font-serif font-bold text-base leading-tight tracking-tight text-[#1A1917] flex items-center gap-1.5">
               <span>Quiz on Notes</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#EBF3EA] text-[#2D5A27] border border-[#2D5A27]/30 font-medium">
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#EBF3EA] text-[#2D5A27] border border-[#2D5A27]/30 font-medium">
                 Active Recall
               </span>
             </h1>
@@ -43,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onOpenSettings}
             title="Settings & API Key"
+            aria-label="Open settings and API key"
             className="p-2 text-[#5C5852] hover:text-[#1A1917] hover:bg-[#F2ECE1] rounded-md transition-colors border border-transparent hover:border-[#DCD5C7] touch-press"
           >
             <Settings className="w-4 h-4" />

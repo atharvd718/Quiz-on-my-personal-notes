@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Copy, Sparkles, FileText, Check, AlertCircle, Play, Trash2, ArrowRight, BookOpen, Layers } from 'lucide-react';
+import { Copy, Sparkles, FileText, AlertCircle, Play, Trash2, ArrowRight, BookOpen, Layers } from 'lucide-react';
 import { QuizDeck } from '../types/quiz';
 import { parseQuizPayload } from '../utils/parseQuizPayload';
 import { generateQuizFromRawNotes } from '../services/geminiService';
@@ -404,6 +404,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     <button
                       onClick={(e) => handleDeleteDeck(deck.id, deck.title, e)}
                       title="Delete deck"
+                      aria-label={`Delete deck ${deck.title}`}
                       className="p-1.5 text-[#8E8980] hover:text-[#C84B31] rounded hover:bg-[#F8EBE8] touch-press"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

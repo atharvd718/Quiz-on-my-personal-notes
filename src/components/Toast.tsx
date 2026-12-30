@@ -16,7 +16,11 @@ export const Toast: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-6 right-4 left-4 sm:left-auto sm:right-6 sm:w-96 z-50 flex flex-col gap-2 pointer-events-none">
+    <div
+      className="fixed bottom-6 right-4 left-4 sm:left-auto sm:right-6 sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"
+      role="status"
+      aria-live="polite"
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}
@@ -40,6 +44,7 @@ export const Toast: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
           <span className="flex-1 font-medium">{toast.text}</span>
           <button
             onClick={() => onDismiss(toast.id)}
+            aria-label="Dismiss notification"
             className="text-[#5C5852] hover:text-[#1A1917] p-0.5 rounded touch-press"
           >
             <X className="w-3.5 h-3.5" />
