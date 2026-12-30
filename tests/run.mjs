@@ -13,9 +13,12 @@ await mkdir(outDir, { recursive: true });
 const entries = [
   { in: 'src/utils/parseQuizPayload.ts', out: 'parseQuizPayload.mjs' },
   { in: 'src/utils/quizTiming.ts', out: 'quizTiming.mjs' },
+  { in: 'src/utils/displayMode.ts', out: 'displayMode.mjs' },
   { in: 'src/services/storageService.ts', out: 'storageService.mjs' },
   { in: 'src/services/geminiService.ts', out: 'geminiService.mjs' },
   { in: 'src/services/audioService.ts', out: 'audioService.mjs' },
+  { in: 'src/services/searchService.ts', out: 'searchService.mjs' },
+  { in: 'src/data/sampleDecks.ts', out: 'sampleDecks.mjs' },
 ];
 
 for (const entry of entries) {
