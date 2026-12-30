@@ -1,38 +1,55 @@
-import React, { useState, useEffect } from 'react';
-import { BookOpen, Search, Copy, Trash2, Volume2, Mic, Play, Sparkles, Filter, ExternalLink } from 'lucide-react';
-import { RecallKeep, SemanticTag, QuizDeck } from '../types/quiz';
-import { getStoredKeeps, deleteKeep, formatKeepsAsMarkdown, getAudioBlob } from '../services/storageService';
+import React, { useState, useEffect, useRef } from 'react';
+import { BookOpen, Search, Copy, Trash2, Mic } from 'lucide-react';
+import { RecallKeep, SemanticTag } from '../types/quiz';
+import { getStoredKeeps, deleteKeep, formatKeepsAsMarkdown, getAudioBlob, getDurableAudioUrl } from '../services/storageService';
 
 interface KeepsVaultProps {
-  decks: QuizDeck[];
-  onSelectDeck: (deck: QuizDeck) => void;
   onShowToast: (text: string, type: 'success' | 'error' | 'info') => void;
 }
 
 export const KeepsVault: React.FC<KeepsVaultProps> = ({
-  decks,
-  onSelectDeck,
   onShowToast,
 }) => {
   const [keeps, setKeeps] = useState<RecallKeep[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTag, setSelectedTag] = useState<SemanticTag | 'ALL'>('ALL');
   const [audioUrlMap, setAudioUrlMap] = useState<Record<string, string>>({});
+  const objectUrlsRef = useRef<string[]>([]);
+  const isMountedRef = useRef(true);
+
+  const revokeAllAudioUrls = () => {
+    objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    objectUrlsRef.current = [];
+  };
 
   useEffect(() => {
+    isMountedRef.current = true;
     loadKeeps();
+    return () => {
+      isMountedRef.current = false;
+      revokeAllAudioUrls();
+    };
   }, []);
 
   const loadKeeps = () => {
     const list = getStoredKeeps();
     setKeeps(list);
 
-    // Resolve audio URLs for any items with audioBlobId
+    revokeAllAudioUrls();
+    setAudioUrlMap({});
+
+    // Resolve durable audio blobs from IndexedDB (including legacy keeps holding stale blob: URLs)
     list.forEach(async (keep) => {
-      if (!keep.audioDataUrl && keep.audioBlobId) {
+      const hasDurableUrl = Boolean(getDurableAudioUrl(keep));
+      if (!hasDurableUrl && keep.audioBlobId) {
         const blob = await getAudioBlob(keep.audioBlobId);
         if (blob) {
           const url = URL.createObjectURL(blob);
+          if (!isMountedRef.current) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          objectUrlsRef.current.push(url);
           setAudioUrlMap((prev) => ({ ...prev, [keep.id]: url }));
         }
       }
@@ -150,7 +167,7 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
         ) : (
           <div className="space-y-3">
             {filteredKeeps.map((keep) => {
-              const audioSrc = keep.audioDataUrl || audioUrlMap[keep.id];
+              const audioSrc = getDurableAudioUrl(keep) || audioUrlMap[keep.id];
               return (
                 <div
                   key={keep.id}
@@ -181,6 +198,7 @@ export const KeepsVault: React.FC<KeepsVaultProps> = ({
                     <button
                       onClick={(e) => handleDeleteKeep(keep.id, e)}
                       title="Delete keep"
+                      aria-label="Delete keep"
                       className="p-1 text-[#8E8980] hover:text-[#C84B31] rounded touch-press"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

@@ -14,9 +14,14 @@ const DB_NAME = 'QuizOnNotes_AudioDB';
 const DB_VERSION = 1;
 const AUDIO_STORE = 'audio_blobs';
 
+let audioDBPromise: Promise<IDBDatabase> | null = null;
+
 function openAudioDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (audioDBPromise) return audioDBPromise;
+
+  audioDBPromise = new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !window.indexedDB) {
+      audioDBPromise = null;
       return reject(new Error('IndexedDB not supported in this environment'));
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -26,23 +31,50 @@ function openAudioDB(): Promise<IDBDatabase> {
         db.createObjectStore(AUDIO_STORE);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        audioDBPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      audioDBPromise = null;
+      reject(request.error);
+    };
   });
+
+  return audioDBPromise;
 }
 
-export async function saveAudioBlob(key: string, blob: Blob): Promise<void> {
+export function getDurableAudioUrl(keep: Pick<RecallKeep, 'audioDataUrl'>): string | undefined {
+  return keep.audioDataUrl && !keep.audioDataUrl.startsWith('blob:')
+    ? keep.audioDataUrl
+    : undefined;
+}
+
+function sanitizeKeepForStorage(keep: RecallKeep): RecallKeep {
+  // Ephemeral blob: URLs become invalid after page reload and would block IndexedDB fallback.
+  if (keep.audioDataUrl && keep.audioDataUrl.startsWith('blob:')) {
+    const { audioDataUrl: _discarded, ...rest } = keep;
+    return rest;
+  }
+  return keep;
+}
+
+export async function saveAudioBlob(key: string, blob: Blob): Promise<boolean> {
   try {
     const db = await openAudioDB();
-    return new Promise((resolve, reject) => {
+    return await new Promise<boolean>((resolve, reject) => {
       const tx = db.transaction(AUDIO_STORE, 'readwrite');
       const store = tx.objectStore(AUDIO_STORE);
       const req = store.put(blob, key);
-      req.onsuccess = () => resolve();
+      req.onsuccess = () => resolve(true);
       req.onerror = () => reject(req.error);
     });
   } catch (e) {
     console.warn('Could not store audio in IndexedDB:', e);
+    return false;
   }
 }
 
@@ -59,6 +91,21 @@ export async function getAudioBlob(key: string): Promise<Blob | null> {
   } catch (e) {
     console.warn('Could not retrieve audio from IndexedDB:', e);
     return null;
+  }
+}
+
+export async function deleteAudioBlob(key: string): Promise<void> {
+  try {
+    const db = await openAudioDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(AUDIO_STORE, 'readwrite');
+      const store = tx.objectStore(AUDIO_STORE);
+      const req = store.delete(key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    console.warn('Could not delete audio from IndexedDB:', e);
   }
 }
 
@@ -83,7 +130,7 @@ export function getStoredDecks(): QuizDeck[] {
   }
 }
 
-export function saveDeck(deck: QuizDeck): void {
+export function saveDeck(deck: QuizDeck): boolean {
   try {
     const decks = getStoredDecks();
     const existingIndex = decks.findIndex(d => d.id === deck.id);
@@ -93,8 +140,10 @@ export function saveDeck(deck: QuizDeck): void {
       decks.unshift(deck);
     }
     localStorage.setItem(STORAGE_KEYS.DECKS, JSON.stringify(decks));
+    return true;
   } catch (e) {
     console.error('Failed to save deck', e);
+    return false;
   }
 }
 
@@ -127,25 +176,33 @@ export function getStoredKeeps(): RecallKeep[] {
   }
 }
 
-export function saveKeep(keep: RecallKeep): void {
+export function saveKeep(keep: RecallKeep): boolean {
   try {
+    const cleanKeep = sanitizeKeepForStorage(keep);
     const keeps = getStoredKeeps();
-    const existingIndex = keeps.findIndex(k => k.id === keep.id);
+    const existingIndex = keeps.findIndex(k => k.id === cleanKeep.id);
     if (existingIndex >= 0) {
-      keeps[existingIndex] = keep;
+      keeps[existingIndex] = cleanKeep;
     } else {
-      keeps.unshift(keep);
+      keeps.unshift(cleanKeep);
     }
     localStorage.setItem(STORAGE_KEYS.KEEPS, JSON.stringify(keeps));
+    return true;
   } catch (e) {
     console.error('Failed to save keep', e);
+    return false;
   }
 }
 
 export function deleteKeep(keepId: string): void {
   try {
-    const keeps = getStoredKeeps().filter(k => k.id !== keepId);
-    localStorage.setItem(STORAGE_KEYS.KEEPS, JSON.stringify(keeps));
+    const keeps = getStoredKeeps();
+    const target = keeps.find(k => k.id === keepId);
+    const remaining = keeps.filter(k => k.id !== keepId);
+    localStorage.setItem(STORAGE_KEYS.KEEPS, JSON.stringify(remaining));
+    if (target?.audioBlobId) {
+      void deleteAudioBlob(target.audioBlobId);
+    }
   } catch (e) {
     console.error('Failed to delete keep', e);
   }
@@ -163,18 +220,43 @@ export function getStoredReports(): SessionReport[] {
   }
 }
 
-export function saveReport(report: SessionReport): void {
+export function saveReport(report: SessionReport): boolean {
   try {
+    const sanitizedReport: SessionReport = {
+      ...report,
+      allKeeps: (report.allKeeps || []).map(sanitizeKeepForStorage),
+      attempts: (report.attempts || []).map(attempt => ({
+        ...attempt,
+        keepsRecorded: (attempt.keepsRecorded || []).map(sanitizeKeepForStorage),
+      })),
+    };
+
     const reports = getStoredReports();
-    reports.unshift(report);
+    const existingIndex = reports.findIndex(r => r.id === sanitizedReport.id);
+    if (existingIndex >= 0) {
+      reports[existingIndex] = sanitizedReport;
+    } else {
+      reports.unshift(sanitizedReport);
+    }
     localStorage.setItem(STORAGE_KEYS.REPORTS, JSON.stringify(reports));
 
-    // Also persist any keeps from this report into the keeps vault
-    if (report.allKeeps && report.allKeeps.length > 0) {
-      report.allKeeps.forEach(k => saveKeep(k));
+    // Batch-upsert any keeps from this report into the keeps vault in one read/write
+    if (sanitizedReport.allKeeps.length > 0) {
+      const keeps = getStoredKeeps();
+      for (const keep of sanitizedReport.allKeeps) {
+        const idx = keeps.findIndex(k => k.id === keep.id);
+        if (idx >= 0) {
+          keeps[idx] = keep;
+        } else {
+          keeps.unshift(keep);
+        }
+      }
+      localStorage.setItem(STORAGE_KEYS.KEEPS, JSON.stringify(keeps));
     }
+    return true;
   } catch (e) {
     console.error('Failed to save session report', e);
+    return false;
   }
 }
 
@@ -246,15 +328,73 @@ export function importFullBackupJSON(jsonStr: string): { success: boolean; messa
     if (!data || typeof data !== 'object') {
       return { success: false, message: 'Invalid JSON backup format' };
     }
-    if (Array.isArray(data.decks)) {
+
+    const isPlainRecord = (item: unknown): item is Record<string, unknown> =>
+      item !== null && typeof item === 'object' && !Array.isArray(item);
+
+    const isValidDeckArray = (val: unknown): val is Record<string, unknown>[] =>
+      Array.isArray(val) &&
+      val.every(
+        item =>
+          isPlainRecord(item) &&
+          typeof item.id === 'string' &&
+          item.id.trim().length > 0 &&
+          typeof item.title === 'string' &&
+          Array.isArray(item.questions)
+      );
+
+    const isValidReportArray = (val: unknown): val is Record<string, unknown>[] =>
+      Array.isArray(val) &&
+      val.every(
+        item =>
+          isPlainRecord(item) &&
+          typeof item.id === 'string' &&
+          item.id.trim().length > 0 &&
+          typeof item.deckId === 'string' &&
+          Array.isArray(item.attempts)
+      );
+
+    const isValidKeepArray = (val: unknown): val is Record<string, unknown>[] =>
+      Array.isArray(val) &&
+      val.every(
+        item =>
+          isPlainRecord(item) &&
+          typeof item.id === 'string' &&
+          item.id.trim().length > 0 &&
+          typeof item.transcriptText === 'string'
+      );
+
+    let restoredCount = 0;
+
+    if (data.decks !== undefined) {
+      if (!isValidDeckArray(data.decks)) {
+        return { success: false, message: 'Backup "decks" entries must include id, title, and questions array.' };
+      }
       localStorage.setItem(STORAGE_KEYS.DECKS, JSON.stringify(data.decks));
+      restoredCount++;
     }
-    if (Array.isArray(data.reports)) {
+    if (data.reports !== undefined) {
+      if (!isValidReportArray(data.reports)) {
+        return { success: false, message: 'Backup "reports" entries must include id, deckId, and attempts array.' };
+      }
       localStorage.setItem(STORAGE_KEYS.REPORTS, JSON.stringify(data.reports));
+      restoredCount++;
     }
-    if (Array.isArray(data.keeps)) {
-      localStorage.setItem(STORAGE_KEYS.KEEPS, JSON.stringify(data.keeps));
+    if (data.keeps !== undefined) {
+      if (!isValidKeepArray(data.keeps)) {
+        return { success: false, message: 'Backup "keeps" entries must include id and transcriptText.' };
+      }
+      localStorage.setItem(
+        STORAGE_KEYS.KEEPS,
+        JSON.stringify(data.keeps.map((k: Record<string, unknown>) => sanitizeKeepForStorage(k as unknown as RecallKeep)))
+      );
+      restoredCount++;
     }
+
+    if (restoredCount === 0) {
+      return { success: false, message: 'No valid backup sections (decks, reports, keeps) found in JSON.' };
+    }
+
     return { success: true, message: 'Backup successfully restored!' };
   } catch (e: any) {
     return { success: false, message: e?.message || 'Failed to parse backup JSON' };

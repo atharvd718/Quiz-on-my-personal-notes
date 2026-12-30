@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { StudioView } from './components/StudioView';
 import { QuizPlayer } from './components/QuizPlayer';
@@ -17,9 +17,14 @@ export const App: React.FC = () => {
   const [isQuizInProgress, setIsQuizInProgress] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
     refreshDecks();
+    return () => {
+      toastTimersRef.current.forEach((timerId) => clearTimeout(timerId));
+      toastTimersRef.current.clear();
+    };
   }, []);
 
   const refreshDecks = () => {
@@ -34,12 +39,19 @@ export const App: React.FC = () => {
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
     setToasts((prev) => [...prev, { id, text, type }]);
-    setTimeout(() => {
+    const timerId = setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
+    toastTimersRef.current.set(id, timerId);
   };
 
   const dismissToast = (id: string) => {
+    const timerId = toastTimersRef.current.get(id);
+    if (timerId) {
+      clearTimeout(timerId);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
@@ -110,9 +122,9 @@ export const App: React.FC = () => {
                   />
                 ) : (
                   <QuizPlayer
+                    key={activeDeck.id}
                     deck={activeDeck}
                     onFinishQuiz={handleFinishQuiz}
-                    onExitQuiz={handleBackToStudio}
                     onShowToast={showToast}
                   />
                 )
@@ -132,8 +144,6 @@ export const App: React.FC = () => {
 
           {activeTab === 'vault' && (
             <KeepsVault
-              decks={decks}
-              onSelectDeck={handleSelectDeck}
               onShowToast={showToast}
             />
           )}

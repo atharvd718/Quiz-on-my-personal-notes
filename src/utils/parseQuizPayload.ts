@@ -13,7 +13,7 @@ export interface ParseResult {
  * - Strips leading / trailing conversational chatter
  * - Cleans common JSON syntax issues like trailing commas
  */
-function extractJSONString(rawInput: string): string {
+export function extractJSONString(rawInput: string): string {
   let cleaned = rawInput.trim();
 
   // Strip code fences if present
@@ -23,12 +23,22 @@ function extractJSONString(rawInput: string): string {
     cleaned = match[1].trim();
   }
 
-  // If still not starting with { or [, locate the first { and last }
+  // Locate outer JSON container (object `{...}` or top-level array `[...]`)
   const firstBrace = cleaned.indexOf('{');
-  const lastBrace = cleaned.lastIndexOf('}');
+  const firstBracket = cleaned.indexOf('[');
+  const useArray =
+    firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace);
 
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+  if (useArray) {
+    const lastBracket = cleaned.lastIndexOf(']');
+    if (lastBracket > firstBracket) {
+      cleaned = cleaned.substring(firstBracket, lastBracket + 1);
+    }
+  } else {
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+      cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+    }
   }
 
   // Remove trailing commas before closing braces or brackets (common LLM JSON flaw)
@@ -69,11 +79,11 @@ function sanitizeQuestion(q: any, index: number, warnings: string[]): QuizQuesti
 
   // Normalize correct_index
   let correctIndex = 0;
-  if (typeof q.correct_index === 'number' && q.correct_index >= 0 && q.correct_index <= 3) {
+  if (typeof q.correct_index === 'number' && Number.isInteger(q.correct_index) && q.correct_index >= 0 && q.correct_index <= 3) {
     correctIndex = q.correct_index;
-  } else if (typeof q.correctIndex === 'number' && q.correctIndex >= 0 && q.correctIndex <= 3) {
+  } else if (typeof q.correctIndex === 'number' && Number.isInteger(q.correctIndex) && q.correctIndex >= 0 && q.correctIndex <= 3) {
     correctIndex = q.correctIndex;
-  } else if (typeof q.answer === 'number' && q.answer >= 0 && q.answer <= 3) {
+  } else if (typeof q.answer === 'number' && Number.isInteger(q.answer) && q.answer >= 0 && q.answer <= 3) {
     correctIndex = q.answer;
   } else if (typeof q.answer === 'string') {
     // If given "A", "B", "C", "D"
@@ -138,8 +148,14 @@ export function parseQuizPayload(rawInput: string): ParseResult {
     if (Array.isArray(parsed)) {
       rawQuestions = parsed;
     } else if (parsed && typeof parsed === 'object') {
-      title = parsed.deck_title || parsed.title || parsed.deckTitle || title;
-      summary = parsed.source_summary || parsed.sourceSummary || parsed.summary || summary;
+      const rawTitle = parsed.deck_title ?? parsed.title ?? parsed.deckTitle;
+      const rawSummary = parsed.source_summary ?? parsed.sourceSummary ?? parsed.summary;
+      if (typeof rawTitle === 'string' && rawTitle.trim().length > 0) {
+        title = rawTitle.trim();
+      }
+      if (typeof rawSummary === 'string' && rawSummary.trim().length > 0) {
+        summary = rawSummary.trim();
+      }
       if (Array.isArray(parsed.questions)) {
         rawQuestions = parsed.questions;
       } else if (Array.isArray(parsed.quiz)) {

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Key, CheckCircle, Database, Mic, ShieldAlert, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Key, CheckCircle, Database } from 'lucide-react';
 import { getApiKeyOverride, setApiKeyOverride, exportFullBackupJSON, importFullBackupJSON } from '../services/storageService';
 
 interface SettingsModalProps {
@@ -12,6 +12,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   const [apiKey, setApiKey] = useState(getApiKeyOverride());
   const [backupInput, setBackupInput] = useState('');
   const [showBackupArea, setShowBackupArea] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setApiKey(getApiKeyOverride());
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -54,16 +66,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#1A1917]/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+    <div
+      className="fixed inset-0 z-50 bg-[#1A1917]/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+    >
       <div className="w-full max-w-md bg-[#FAF8F5] border-2 border-[#1A1917] rounded-xl hard-shadow p-5 flex flex-col gap-4 text-[#1A1917] max-h-[90vh] overflow-y-auto">
         {/* Title */}
         <div className="flex items-center justify-between border-b border-[#DCD5C7] pb-3">
           <div className="flex items-center gap-2">
             <Key className="w-5 h-5 text-[#C84B31]" />
-            <h2 className="font-serif font-bold text-lg">Engine Settings</h2>
+            <h2 id="settings-modal-title" className="font-serif font-bold text-lg">Engine Settings</h2>
           </div>
           <button
             onClick={onClose}
+            aria-label="Close settings"
             className="text-[#5C5852] hover:text-[#1A1917] p-1 rounded-md touch-press"
           >
             <X className="w-4 h-4" />
@@ -118,7 +136,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
             </li>
             <li className="flex items-center justify-between">
               <span>IndexedDB Audio Storage:</span>
-              <span className="text-[#2D5A27] font-bold">Active</span>
+              <span className="text-[#2D5A27] font-bold">
+                {typeof window !== 'undefined' && 'indexedDB' in window
+                  ? 'Active'
+                  : 'Unavailable'}
+              </span>
             </li>
             <li className="flex items-center justify-between">
               <span>Mobile PWA Ready:</span>

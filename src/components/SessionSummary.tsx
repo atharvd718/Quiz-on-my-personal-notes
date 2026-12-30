@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { Award, Clock, Pause, AlertTriangle, Sparkles, Copy, RotateCcw, ArrowLeft, Volume2, CheckCircle2, XCircle, Lightbulb, Check } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { AlertTriangle, Sparkles, Copy, RotateCcw, ArrowLeft, Volume2, CheckCircle2, XCircle, Check } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { QuizDeck, SessionReport, RecallKeep } from '../types/quiz';
+import { QuizDeck, SessionReport } from '../types/quiz';
 import { compareKeepsVsNotes } from '../services/geminiService';
-import { saveReport, formatKeepsAsMarkdown, getAudioBlob } from '../services/storageService';
+import { saveReport, formatKeepsAsMarkdown, getAudioBlob, getDurableAudioUrl } from '../services/storageService';
 
 interface SessionSummaryProps {
   report: SessionReport;
@@ -23,12 +23,14 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [synthesis, setSynthesis] = useState(report.aiSynthesis || null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
-  const [activeAudioKeepId, setActiveAudioKeepId] = useState<string | null>(null);
   const [audioUrlMap, setAudioUrlMap] = useState<Record<string, string>>({});
+  const objectUrlsRef = useRef<string[]>([]);
 
   useEffect(() => {
-    // Fire celebratory confetti if score is >= 60%
-    if (report.accuracyPercentage >= 60) {
+    let cancelled = false;
+
+    // Fire celebratory confetti only on fresh completion when score is >= 60%
+    if (report.accuracyPercentage >= 60 && Date.now() - report.completedAt < 5000) {
       try {
         confetti({
           particleCount: 50,
@@ -41,28 +43,39 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
       }
     }
 
-    // Persist this session report
+    // Persist this session report (idempotent upsert by report.id)
     saveReport(report);
 
-    // Load any audio URLs for keeps that only have audioBlobId
+    // Load durable audio URLs from IndexedDB (including keeps without a durable URL)
     report.allKeeps.forEach(async (keep) => {
-      if (!keep.audioDataUrl && keep.audioBlobId) {
+      const hasDurableUrl = Boolean(getDurableAudioUrl(keep));
+      if (!hasDurableUrl && keep.audioBlobId) {
         const blob = await getAudioBlob(keep.audioBlobId);
         if (blob) {
           const url = URL.createObjectURL(blob);
+          if (cancelled) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          objectUrlsRef.current.push(url);
           setAudioUrlMap((prev) => ({ ...prev, [keep.id]: url }));
         }
       }
     });
+
+    return () => {
+      cancelled = true;
+      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      objectUrlsRef.current = [];
+    };
   }, []);
 
   const handleRunAiSynthesis = async () => {
     setIsSynthesizing(true);
     try {
-      const result = await compareKeepsVsNotes(deck, report, report.allKeeps);
+      const result = await compareKeepsVsNotes(deck, report.allKeeps);
       setSynthesis(result);
-      report.aiSynthesis = result;
-      saveReport(report);
+      saveReport({ ...report, aiSynthesis: result });
       onShowToast('AI Gap Analysis generated!', 'success');
     } catch (err: any) {
       console.error(err);
@@ -292,7 +305,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
 
           <div className="space-y-2.5">
             {report.allKeeps.map((keep) => {
-              const audioSrc = keep.audioDataUrl || audioUrlMap[keep.id];
+              const audioSrc = getDurableAudioUrl(keep) || audioUrlMap[keep.id];
               return (
                 <div
                   key={keep.id}
@@ -339,7 +352,7 @@ export const SessionSummary: React.FC<SessionSummaryProps> = ({
 
             return (
               <div
-                key={q.id}
+                key={`${q.id}-${index}`}
                 className={`p-3.5 rounded-lg border flex flex-col gap-2 ${
                   attempt.isCorrect
                     ? 'bg-[#EBF3EA]/50 border-[#2D5A27]'

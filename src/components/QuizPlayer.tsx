@@ -1,29 +1,27 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Pause, Play, Mic, Clock, ArrowRight, CheckCircle2, XCircle, Lightbulb, AlertTriangle, Eye, ShieldAlert, Sparkles } from 'lucide-react';
+import { Pause, Play, Mic, Clock, ArrowRight, CheckCircle2, XCircle, Lightbulb, AlertTriangle, Eye, ShieldAlert } from 'lucide-react';
 import { QuizDeck, QuizQuestion, QuestionAttempt, RecallKeep, SessionReport } from '../types/quiz';
 import { VoiceKeepRecorder } from './VoiceKeepRecorder';
+import { computeQuestionTiming } from '../utils/quizTiming';
 
 interface QuizPlayerProps {
   deck: QuizDeck;
   onFinishQuiz: (report: SessionReport) => void;
-  onExitQuiz: () => void;
   onShowToast: (text: string, type: 'success' | 'error' | 'info') => void;
 }
 
 export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   deck,
   onFinishQuiz,
-  onExitQuiz,
   onShowToast,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
-  const currentQuestion: QuizQuestion = deck.questions[currentIndex] || deck.questions[0];
+  const currentQuestion: QuizQuestion | undefined = deck.questions[currentIndex] || deck.questions[0];
 
-  // Timing states
-  const [timeRemaining, setTimeRemaining] = useState(currentQuestion?.recommended_seconds || 45);
-  const [isOvertime, setIsOvertime] = useState(false);
-  const [overtimeSeconds, setOvertimeSeconds] = useState(0);
+  // Single source of truth for question timing (derived countdown & overtime prevent drift/flicker)
   const [activeSeconds, setActiveSeconds] = useState(0);
+  const { recommendedSeconds, timeRemaining, isOvertime, overtimeSeconds } =
+    computeQuestionTiming(currentQuestion?.recommended_seconds || 45, activeSeconds);
 
   // Pause-to-Recall Mode
   const [isPaused, setIsPaused] = useState(false);
@@ -41,17 +39,15 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   // Attempts accumulator
   const [attempts, setAttempts] = useState<QuestionAttempt[]>([]);
 
-  // Timers
-  const questionTimerRef = useRef<any>(null);
-  const pauseTimerRef = useRef<any>(null);
+  // Timers & guards
+  const questionTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pauseTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const hasFinishedRef = useRef(false);
 
   // Initialize per-question state
   useEffect(() => {
     if (!currentQuestion) return;
 
-    setTimeRemaining(currentQuestion.recommended_seconds || 45);
-    setIsOvertime(false);
-    setOvertimeSeconds(0);
     setActiveSeconds(0);
     setIsPaused(false);
     setRecallPauseSeconds(0);
@@ -60,33 +56,21 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
     setCurrentQuestionKeeps([]);
   }, [currentIndex, currentQuestion]);
 
-  // Main question countdown & overtime timer
+  // Main question elapsed timer (countdown & overtime derived cleanly from activeSeconds)
   useEffect(() => {
-    if (isPaused || isAnswered) {
+    if (isPaused || isAnswered || !currentQuestion) {
       if (questionTimerRef.current) clearInterval(questionTimerRef.current);
       return;
     }
 
     questionTimerRef.current = setInterval(() => {
       setActiveSeconds((prev) => prev + 1);
-
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          setIsOvertime(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-
-      if (isOvertime) {
-        setOvertimeSeconds((prev) => prev + 1);
-      }
     }, 1000);
 
     return () => {
       if (questionTimerRef.current) clearInterval(questionTimerRef.current);
     };
-  }, [isPaused, isAnswered, isOvertime]);
+  }, [isPaused, isAnswered, currentQuestion]);
 
   // Pause-to-Recall stopwatch
   useEffect(() => {
@@ -104,58 +88,13 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
     };
   }, [isPaused]);
 
-  // Keyboard shortcut listener
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if typing inside an input or textarea (like the voice keep modal)
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
-
-      // Spacebar: Toggle Pause-to-Recall
-      if (e.code === 'Space' && !isKeepModalOpen) {
-        e.preventDefault();
-        togglePause();
-        return;
-      }
-
-      // V key: Trigger Voice Keep
-      if ((e.key === 'v' || e.key === 'V') && !isKeepModalOpen) {
-        e.preventDefault();
-        setIsKeepModalOpen(true);
-        return;
-      }
-
-      // Enter: Advance to Next Question (if answered)
-      if (e.key === 'Enter' && isAnswered && !isKeepModalOpen) {
-        e.preventDefault();
-        handleNextQuestion();
-        return;
-      }
-
-      // 1-4 or A-D: Select Option (if not answered and not paused)
-      if (!isAnswered && !isPaused && !isKeepModalOpen) {
-        if (e.key === '1' || e.key === 'a' || e.key === 'A') handleSelectOption(0);
-        else if (e.key === '2' || e.key === 'b' || e.key === 'B') handleSelectOption(1);
-        else if (e.key === '3' || e.key === 'c' || e.key === 'C') handleSelectOption(2);
-        else if (e.key === '4' || e.key === 'd' || e.key === 'D') handleSelectOption(3);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPaused, isAnswered, isKeepModalOpen, selectedOption]);
-
   const togglePause = () => {
     if (isAnswered) return;
     setIsPaused((prev) => !prev);
   };
 
   const handleSelectOption = (index: number) => {
-    if (isAnswered || isPaused) return;
+    if (isAnswered || isPaused || !currentQuestion) return;
 
     setSelectedOption(index);
     setIsAnswered(true);
@@ -175,6 +114,8 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   };
 
   const handleNextQuestion = () => {
+    if (!currentQuestion || hasFinishedRef.current) return;
+
     // Record current attempt
     const attempt: QuestionAttempt = {
       questionId: currentQuestion.id,
@@ -193,6 +134,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
       setCurrentIndex((prev) => prev + 1);
     } else {
       // Completed Quiz!
+      hasFinishedRef.current = true;
       finishSession(nextAttempts);
     }
   };
@@ -200,7 +142,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   const finishSession = (finalAttempts: QuestionAttempt[]) => {
     const correctCount = finalAttempts.filter((a) => a.isCorrect).length;
     const totalQ = deck.questions.length;
-    const accuracy = Math.round((correctCount / totalQ) * 100);
+    const accuracy = totalQ > 0 ? Math.round((correctCount / totalQ) * 100) : 0;
 
     const totalActive = finalAttempts.reduce((acc, a) => acc + a.activeSeconds, 0);
     const totalOvertime = finalAttempts.reduce((acc, a) => acc + a.overtimeSeconds, 0);
@@ -223,6 +165,82 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
 
     onFinishQuiz(report);
   };
+
+  // Ref holds latest shortcut handlers so keydown listener attaches once with zero stale closures
+  const shortcutRef = useRef({
+    isPaused,
+    isAnswered,
+    isKeepModalOpen,
+    togglePause,
+    handleNextQuestion,
+    handleSelectOption,
+  });
+  shortcutRef.current = {
+    isPaused,
+    isAnswered,
+    isKeepModalOpen,
+    togglePause,
+    handleNextQuestion,
+    handleSelectOption,
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore if typing inside an input or textarea (like the voice keep modal)
+      // or when browser modifier shortcuts (Ctrl/Cmd/Alt + key) are pressed
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+
+      const state = shortcutRef.current;
+
+      // Spacebar: Toggle Pause-to-Recall
+      if (e.code === 'Space' && !state.isKeepModalOpen) {
+        e.preventDefault();
+        state.togglePause();
+        return;
+      }
+
+      // V key: Trigger Voice Keep
+      if ((e.key === 'v' || e.key === 'V') && !state.isKeepModalOpen) {
+        e.preventDefault();
+        setIsKeepModalOpen(true);
+        return;
+      }
+
+      // Enter: Advance to Next Question (if answered)
+      if (e.key === 'Enter' && state.isAnswered && !state.isKeepModalOpen) {
+        e.preventDefault();
+        state.handleNextQuestion();
+        return;
+      }
+
+      // 1-4 or A-D: Select Option (if not answered and not paused)
+      if (!state.isAnswered && !state.isPaused && !state.isKeepModalOpen) {
+        if (e.key === '1' || e.key === 'a' || e.key === 'A') state.handleSelectOption(0);
+        else if (e.key === '2' || e.key === 'b' || e.key === 'B') state.handleSelectOption(1);
+        else if (e.key === '3' || e.key === 'c' || e.key === 'C') state.handleSelectOption(2);
+        else if (e.key === '4' || e.key === 'd' || e.key === 'D') state.handleSelectOption(3);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  if (!currentQuestion) {
+    return (
+      <div className="p-8 text-center text-[#5C5852] font-serif text-sm">
+        This deck has no questions yet.
+      </div>
+    );
+  }
 
   const formatClock = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -331,7 +349,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
       <div className="bg-[#FAF8F5] border-2 border-[#1A1917] rounded-xl p-5 hard-shadow flex flex-col gap-3">
         <div className="text-[11px] font-mono text-[#5C5852] flex items-center justify-between">
           <span>Active Retrieval Target</span>
-          <span>Rec. Time: {currentQuestion.recommended_seconds}s</span>
+          <span>Rec. Time: {recommendedSeconds}s</span>
         </div>
         <h3 className="font-serif font-bold text-lg text-[#1A1917] leading-relaxed select-text">
           {currentQuestion.question}
@@ -373,6 +391,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
 
         {/* 4 MCQ Option Cards */}
         <div
+          aria-hidden={isPaused}
           className={`grid grid-cols-1 gap-2.5 transition-all ${
             isPaused ? 'filter blur-sm select-none pointer-events-none opacity-40' : ''
           }`}
@@ -505,7 +524,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
           questionId={currentQuestion.id}
           questionText={currentQuestion.question}
           tag={currentQuestion.tag}
-          phase={isPaused ? 'during_pause' : 'post_answer'}
+          phase={isAnswered ? 'post_answer' : 'during_pause'}
           recallPauseSeconds={recallPauseSeconds}
           onSaveKeep={handleSaveKeep}
           onClose={() => setIsKeepModalOpen(false)}

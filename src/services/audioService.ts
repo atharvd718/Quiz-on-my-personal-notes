@@ -40,6 +40,13 @@ export class VoiceRecognitionManager {
 
         this.recognition.onerror = (event: any) => {
           console.warn('Speech recognition event:', event.error);
+          if (
+            event.error === 'not-allowed' ||
+            event.error === 'service-not-allowed' ||
+            event.error === 'audio-capture'
+          ) {
+            this.isListening = false;
+          }
         };
 
         this.recognition.onend = () => {
@@ -102,43 +109,78 @@ export class AudioCaptureManager {
 
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-    // Pick supported mime type
-    let mimeType = 'audio/webm';
-    if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
-      mimeType = 'audio/webm;codecs=opus';
-    } else if (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
-      mimeType = 'audio/ogg;codecs=opus';
-    } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
-      mimeType = 'audio/mp4';
-    }
-
-    this.mediaRecorder = new MediaRecorder(this.stream, { mimeType });
-    this.mediaRecorder.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        this.audioChunks.push(e.data);
+    try {
+      // Pick supported mime type, falling back to browser default if none match
+      let mimeType: string | undefined;
+      if (typeof MediaRecorder.isTypeSupported === 'function') {
+        if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+          mimeType = 'audio/webm;codecs=opus';
+        } else if (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
+          mimeType = 'audio/ogg;codecs=opus';
+        } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+          mimeType = 'audio/mp4';
+        } else if (MediaRecorder.isTypeSupported('audio/webm')) {
+          mimeType = 'audio/webm';
+        }
       }
-    };
-    this.mediaRecorder.start(250); // slice every 250ms
+
+      this.mediaRecorder = mimeType
+        ? new MediaRecorder(this.stream, { mimeType })
+        : new MediaRecorder(this.stream);
+      this.mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) {
+          this.audioChunks.push(e.data);
+        }
+      };
+      this.mediaRecorder.start(250); // slice every 250ms
+    } catch (err) {
+      this.releaseStream();
+      this.mediaRecorder = null;
+      throw err;
+    }
+  }
+
+  private releaseStream(): void {
+    if (this.stream) {
+      this.stream.getTracks().forEach((track) => track.stop());
+      this.stream = null;
+    }
+  }
+
+  public cancel(): void {
+    if (this.mediaRecorder) {
+      this.mediaRecorder.ondataavailable = null;
+      this.mediaRecorder.onstop = null;
+      if (this.mediaRecorder.state !== 'inactive') {
+        try {
+          this.mediaRecorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+      this.mediaRecorder = null;
+    }
+    this.releaseStream();
+    this.audioChunks = [];
   }
 
   public stop(): Promise<AudioRecordingResult> {
     return new Promise((resolve, reject) => {
-      if (!this.mediaRecorder) {
-        return reject(new Error('Recorder not initialized'));
+      if (!this.mediaRecorder || this.mediaRecorder.state === 'inactive') {
+        this.releaseStream();
+        return reject(new Error('Recorder not active'));
       }
 
+      const recorder = this.mediaRecorder;
       const durationSeconds = Math.max(1, Math.round((Date.now() - this.startTime) / 1000));
 
-      this.mediaRecorder.onstop = () => {
-        const mimeType = this.mediaRecorder?.mimeType || 'audio/webm';
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(this.audioChunks, { type: mimeType });
         const dataUrl = URL.createObjectURL(blob);
 
-        // Stop all audio tracks to release microphone hardware
-        if (this.stream) {
-          this.stream.getTracks().forEach((track) => track.stop());
-          this.stream = null;
-        }
+        this.releaseStream();
+        this.mediaRecorder = null;
 
         resolve({
           blob,
@@ -147,7 +189,7 @@ export class AudioCaptureManager {
         });
       };
 
-      this.mediaRecorder.stop();
+      recorder.stop();
     });
   }
 }

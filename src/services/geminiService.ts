@@ -1,6 +1,6 @@
-import { AISynthesis, QuizDeck, QuizQuestion, RecallKeep, SessionReport } from '../types/quiz';
+import { AISynthesis, QuizDeck, RecallKeep } from '../types/quiz';
 import { getApiKeyOverride } from './storageService';
-import { parseQuizPayload } from '../utils/parseQuizPayload';
+import { extractJSONString, parseQuizPayload } from '../utils/parseQuizPayload';
 
 const SYSTEM_INSTRUCTION_QUIZ = `You are an expert cognitive learning architect and technical quiz generator.
 Your objective: Convert the user's personal study notes into a rigorous, active-recall multiple-choice quiz.
@@ -40,8 +40,24 @@ function getApiKey(): string {
   return import.meta.env.VITE_GEMINI_API_KEY || '';
 }
 
+const GEMINI_TIMEOUT_MS = 45_000;
+
+function formatGeminiErrorMessage(rawBody: string, status: number): string {
+  try {
+    const parsed = JSON.parse(rawBody);
+    const msg = parsed?.error?.message;
+    if (typeof msg === 'string' && msg.trim().length > 0) {
+      return `${status}: ${msg.trim()}`;
+    }
+  } catch {
+    // plain text body
+  }
+  const compact = rawBody.trim().slice(0, 220);
+  return compact ? `${status} - ${compact}` : `HTTP ${status}`;
+}
+
 /**
- * Direct REST invocation of Gemini 2.5 Flash with fallback to 1.5 Flash.
+ * Direct REST invocation of Gemini 2.5 Flash with fallback models and timeout protection.
  */
 async function callGeminiREST(
   prompt: string,
@@ -61,8 +77,11 @@ async function callGeminiREST(
   let lastError: any = null;
 
   for (const model of models) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
       const payload: any = {
         contents: [
@@ -93,29 +112,101 @@ async function callGeminiREST(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
         const errorBody = await res.text();
         console.warn(`Model ${model} returned ${res.status}:`, errorBody);
-        lastError = new Error(`Gemini API (${model}) failed: ${res.status} - ${errorBody}`);
+        lastError = new Error(`Gemini API (${model}) failed: ${formatGeminiErrorMessage(errorBody, res.status)}`);
+        // Don't retry fallback models on non-retryable auth/client errors
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          break;
+        }
         continue; // Try fallback model
       }
 
       const data = await res.json();
-      const textOutput = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const blockReason = data?.promptFeedback?.blockReason;
+      if (blockReason) {
+        lastError = new Error(`Gemini API blocked this request (${blockReason}).`);
+        break;
+      }
+
+      const candidate = data?.candidates?.[0];
+      const textOutput = candidate?.content?.parts?.[0]?.text;
       if (!textOutput) {
-        throw new Error('Gemini API returned an empty candidate.');
+        const finishReason = candidate?.finishReason;
+        lastError = new Error(
+          finishReason
+            ? `Gemini API returned no content (reason: ${finishReason}).`
+            : 'Gemini API returned an empty candidate.'
+        );
+        if (finishReason === 'SAFETY' || finishReason === 'RECITATION') {
+          break;
+        }
+        continue;
       }
 
       return textOutput;
     } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        lastError = new Error(`Gemini API request timed out after ${GEMINI_TIMEOUT_MS / 1000}s. Please try again.`);
+        break;
+      }
       console.warn(`Attempt with ${model} failed:`, err);
       lastError = err;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
   throw lastError || new Error('All Gemini API model attempts failed.');
+}
+
+/**
+ * Parse and validate an AISynthesis JSON response from Gemini.
+ * Never fabricates positive feedback on malformed responses.
+ */
+export function parseAISynthesisResponse(responseText: string, deckTitle: string): AISynthesis {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(extractJSONString(responseText));
+  } catch (err: any) {
+    throw new Error(
+      `Gemini returned invalid synthesis JSON: ${err?.message || 'Parse error'}. Please retry Gap Analysis.`
+    );
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Gemini returned an unexpected synthesis format. Please retry Gap Analysis.');
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const hasAnyExpectedKey =
+    'nailedConnections' in record ||
+    'missedNuances' in record ||
+    'polishedSnippet' in record;
+
+  if (!hasAnyExpectedKey) {
+    throw new Error(
+      'Gemini synthesis response was missing required fields (nailedConnections, missedNuances, polishedSnippet).'
+    );
+  }
+
+  const toStringArray = (val: unknown): string[] =>
+    Array.isArray(val)
+      ? val.map(item => String(item ?? '').trim()).filter(Boolean)
+      : [];
+
+  return {
+    nailedConnections: toStringArray(record.nailedConnections),
+    missedNuances: toStringArray(record.missedNuances),
+    polishedSnippet:
+      typeof record.polishedSnippet === 'string' && record.polishedSnippet.trim().length > 0
+        ? record.polishedSnippet.trim()
+        : `// Key takeaways from ${deckTitle}`,
+  };
 }
 
 /**
@@ -147,7 +238,6 @@ export async function generateQuizFromRawNotes(
  */
 export async function compareKeepsVsNotes(
   deck: QuizDeck,
-  report: SessionReport,
   keeps: RecallKeep[]
 ): Promise<AISynthesis> {
   if (!keeps || keeps.length === 0) {
@@ -192,25 +282,5 @@ Output ONLY valid JSON.`;
 
   const responseText = await callGeminiREST(prompt, systemPrompt, true);
 
-  try {
-    const parsed = JSON.parse(responseText);
-    return {
-      nailedConnections: Array.isArray(parsed.nailedConnections)
-        ? parsed.nailedConnections
-        : ['Strong conceptual grasp of the core problem.'],
-      missedNuances: Array.isArray(parsed.missedNuances)
-        ? parsed.missedNuances
-        : ['Verify 64-bit bounds and boundary conditions.'],
-      polishedSnippet:
-        typeof parsed.polishedSnippet === 'string'
-          ? parsed.polishedSnippet
-          : `// Refined revision snippet\n// ${deck.title}`,
-    };
-  } catch (e) {
-    return {
-      nailedConnections: ['Completed the quiz and articulated thoughts clearly.'],
-      missedNuances: ['Review edge cases in the question explanations.'],
-      polishedSnippet: `// Key takeaways from ${deck.title}\n// Remember your [TRICK] and safe habits!`,
-    };
-  }
+  return parseAISynthesisResponse(responseText, deck.title);
 }
