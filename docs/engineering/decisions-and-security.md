@@ -23,12 +23,14 @@
 ## Testing Strategy
 
 ### Automated (`npm test` — `tests/regression.test.mjs`)
-Focuses on actual failure modes with fast deterministic tests (16 tests across 5 suites):
+Focuses on actual failure modes with fast deterministic tests (25 tests across 7 suites):
 1. `parseQuizPayload & extractJSONString`: fenced JSON, preamble, trailing commas, top-level arrays, float `correct_index`, non-string metadata, malformed inputs.
 2. `computeQuestionTiming`: countdown boundary, immediate `+1` overtime transition without `+00:00` flicker, invalid/negative inputs.
 3. `storageService`: `blob:` URL stripping, durable `data:` preservation, `saveReport` idempotent upsert, nested keep sanitization, `QuotaExceededError` handling, strict backup import validation.
 4. `geminiService`: fenced `AISynthesis` parsing, explicit errors on malformed/incomplete responses, 0-keep guidance, `401` and `SAFETY` `blockReason` fast-fail (single `fetch` call).
 5. `audioService`: non-browser safety guards for `VoiceRecognitionManager` and `AudioCaptureManager`.
+6. `displayMode`: default `eye-protection`, invalid value fallback, persistence, and `theme-color` metadata mapping.
+7. `searchService`: ranking across decks/questions/keeps/reports, `diamond inheritance`/`1ll`/`time complexity`, bounded fuzzy typo (`trikc`), scopes, special chars/unicode, secret & binary exclusion, partition invalidation, duplicate IDs, highlight segmentation, and capped recent searches.
 
 ### Manual / Real-Browser Smoke Checklist
 Automated tests cannot verify real browser hardware APIs. After significant UI, audio, or storage changes, manually verify:

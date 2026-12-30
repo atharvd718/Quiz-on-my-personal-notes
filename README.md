@@ -30,6 +30,9 @@
 4. **Post-Quiz AI Synthesis & Keeps Vault (`SessionSummary`, `KeepsVault`)**
    - Compares spoken keeps against source questions/tricks via Gemini to surface nailed connections, missed nuances, and a copyable revision snippet.
    - Search and tag-filter saved keeps, replay stored audio, export Markdown, and export/import validated JSON backups.
+5. **Hybrid Search & Three-Mode Display System**
+   - **Global Search (`Ctrl+K` / `Cmd+K` / `/`):** Searches app views/workflows, decks, questions, options, answers, explanations, semantic tags, keeps transcripts, and reports/AI synthesis with weighted deterministic ranking, bounded typo tolerance, scopes, match highlighting, up to 5 recent searches, and browser Back dismissal.
+   - **Display Modes (`site-display-mode`):** Persistent **Eye Protection** (default warm archival paper), **Light**, and **Dark** modes with synchronous `<head>` initialization and live `theme-color` sync. Both `[ Search ]` and `[ Display Mode ]` controls stay pinned in the utility header (`48×48px` targets, `8px` gap).
 
 ## Technical Stack
 
@@ -57,17 +60,17 @@ Quiz-on-my-personal-notes/
 ├── src/
 │   ├── App.tsx               # App shell, tab state, toast lifecycle, Settings modal
 │   ├── main.tsx              # React entry point
-│   ├── index.css             # Warm archival paper design tokens & base styles
-│   ├── components/           # 8 UI views & modals (Header, StudioView, QuizPlayer,
-│   │                         # VoiceKeepRecorder, SessionSummary, KeepsVault,
-│   │                         # SettingsModal, Toast)
-│   ├── services/             # storageService, audioService, geminiService
-│   ├── utils/                # parseQuizPayload, quizTiming
-│   ├── types/                # Shared TypeScript interfaces (quiz.ts)
+│   ├── index.css             # 3-mode display tokens, responsive & reduced-motion rules
+│   ├── components/           # 10 UI views & modals (Header, DisplayModeSwitcher,
+│   │                         # SearchModal, StudioView, QuizPlayer, VoiceKeepRecorder,
+│   │                         # SessionSummary, KeepsVault, SettingsModal, Toast)
+│   ├── services/             # storageService, searchService, audioService, geminiService
+│   ├── utils/                # parseQuizPayload, quizTiming, displayMode
+│   ├── types/                # Shared TypeScript interfaces (quiz.ts, search.ts)
 │   └── data/                 # Preloaded sample decks (sampleDecks.ts)
 ├── tests/
 │   ├── run.mjs               # Bundles TS modules via esbuild & runs node:test
-│   └── regression.test.mjs   # 16 automated regression tests
+│   └── regression.test.mjs   # 25 automated regression tests
 ├── LLM_REFERENCE/            # External pedagogical reference from revision-brain-map*
 ├── AGENTS.md                 # Authoritative guide for AI coding agents
 ├── .env.example              # Optional VITE_GEMINI_API_KEY template
@@ -87,7 +90,7 @@ Requires **Node.js 22 LTS** (or newer).
 npm ci
 npm run dev        # Dev server on http://localhost:3000
 npm run typecheck  # Strict TypeScript + unused symbol check
-npm test           # Run 16 automated regression tests
+npm test           # Run 25 automated regression tests
 npm run build      # Type-check & build dist/
 npm run preview    # Preview production bundle locally
 ```
@@ -102,7 +105,7 @@ Gemini features are optional. To enable them, either:
 
 ## Storage & Data Persistence
 
-- **Metadata (`localStorage`):** `quiz_on_notes_decks_v1`, `quiz_on_notes_reports_v1`, `quiz_on_notes_keeps_v1`, `quiz_on_notes_active_deck_v1`, and optional `quiz_on_notes_gemini_key_override`.
+- **Metadata (`localStorage`):** `quiz_on_notes_decks_v1`, `quiz_on_notes_reports_v1`, `quiz_on_notes_keeps_v1`, `quiz_on_notes_active_deck_v1`, `quiz_on_notes_recent_searches_v1`, `site-display-mode`, and optional `quiz_on_notes_gemini_key_override`.
 - **Audio recordings (`IndexedDB`):** `QuizOnNotes_AudioDB` (v1), object store `audio_blobs`. Ephemeral `blob:` URLs are stripped before saving metadata and resolved from `IndexedDB` on playback.
 - **Backups:** JSON export/import in **Settings** backs up metadata only (decks, reports, keeps) — binary audio blobs remain browser-local in `IndexedDB`.
 

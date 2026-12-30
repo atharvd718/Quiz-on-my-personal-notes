@@ -10,34 +10,41 @@ Read this file before modifying `Quiz on Notes`. It is the authoritative enginee
 - Timed quizzes with soft overtime, Pause-to-Recall anti-hint blurring (`Space`), and keyboard shortcuts (`1-4`/`A-D`, `Space`, `V`, `Enter`).
 - Spoken Voice "Keeps" recording (`MediaRecorder` + Web Speech API) stored locally in `IndexedDB` + `localStorage`.
 - Post-quiz AI gap analysis, searchable Keeps Vault, Markdown export, and JSON backup/restore.
+- Global hybrid search (`Ctrl+K` / `Cmd+K` / `/`) across app views, decks, questions/answers/explanations, keeps, and reports.
+- Persistent three-mode display system (`eye-protection` default, `light`, `dark`) stored in `site-display-mode` with anti-FOUC boot.
 
 ## 2. Actual Technical Stack
 - **Runtime / UI:** React 19, TypeScript 5 (`strict: true`), Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`, `canvas-confetti`.
 - **Build:** Vite 6 (`vite.config.ts`). No router, no state library, no backend server.
-- **Persistence:** `localStorage` (decks, reports, keeps metadata, active deck ID, optional API key override) + `IndexedDB` (`QuizOnNotes_AudioDB`, store `audio_blobs`).
+- **Persistence:** `localStorage` (decks, reports, keeps metadata, active deck ID, recent searches, display mode, optional API key override) + `IndexedDB` (`QuizOnNotes_AudioDB`, store `audio_blobs`).
 - **AI Integration:** Native `fetch` to Gemini REST `v1beta` (`VITE_GEMINI_API_KEY` or Settings override).
 - **Testing:** Zero-dependency Node.js test runner (`node:test`) bundled via Vite's existing `esbuild` (`tests/run.mjs`).
 
 ## 3. Repository Map
-- `index.html`, `src/main.tsx` — Entry HTML and React root (`<React.StrictMode>`).
-- `src/App.tsx` — Top-level shell, tab state (`studio` / `quiz` / `vault`), toast lifecycle, Settings modal.
-- `src/components/` — Flat by design (8 focused components; do not create single-file subfolders):
-  - `Header.tsx`, `Toast.tsx`, `SettingsModal.tsx` — Shell chrome, notifications, settings & backup/restore.
-  - `StudioView.tsx` — Dual ingestion UI (paste LLM JSON or direct Gemini note-to-quiz) and deck gallery.
-  - `QuizPlayer.tsx` — Timed quiz runner, Pause-to-Recall curtain, keyboard shortcuts.
+- `index.html`, `src/main.tsx` — Entry HTML (including synchronous `site-display-mode` boot script) and React root (`<React.StrictMode>`).
+- `src/index.css` — Centralized 3-mode CSS custom properties (`eye-protection`, `light`, `dark`), safe-area utilities, compact landscape header, and reduced-motion rules.
+- `src/App.tsx` — Top-level shell, tab state (`studio` / `quiz` / `vault`), display mode state, lazy `SearchEngine`, global search shortcuts, toast lifecycle, and modals.
+- `src/components/` — Flat by design (10 focused components; do not create single-file subfolders):
+  - `Header.tsx`, `DisplayModeSwitcher.tsx`, `SearchModal.tsx`, `Toast.tsx`, `SettingsModal.tsx` — Persistent utility header (`[ Search ] [ Display Mode ]`), 3-mode picker, global search overlay, notifications, settings & backup/restore.
+  - `StudioView.tsx` — Dual ingestion UI (paste LLM JSON or direct Gemini note-to-quiz) and responsive deck gallery.
+  - `QuizPlayer.tsx` — Timed quiz runner, Pause-to-Recall curtain, keyboard shortcuts, `initialQuestionIndex` jump target.
   - `VoiceKeepRecorder.tsx` — Audio + speech-to-text capture modal; saves blob & keep metadata immediately.
   - `SessionSummary.tsx` — Score telemetry, Gemini gap analysis, question breakdown.
-  - `KeepsVault.tsx` — Search/tag-filter archive, audio playback, Markdown export.
+  - `KeepsVault.tsx` — Search/tag-filter archive, audio playback, keep highlight target, Markdown export.
 - `src/services/`:
   - `storageService.ts` — All `localStorage` and `IndexedDB` access, `getDurableAudioUrl()`, backup validation.
+  - `searchService.ts` — Partition-cached hybrid search engine, bounded fuzzy matcher, XSS-safe highlighter, recent searches.
   - `audioService.ts` — `VoiceRecognitionManager` and `AudioCaptureManager` browser media wrappers.
   - `geminiService.ts` — Gemini REST client (timeout, fast-fail error handling) and `parseAISynthesisResponse()`.
 - `src/utils/`:
   - `parseQuizPayload.ts` — `extractJSONString()` and fault-tolerant quiz payload normalizer.
   - `quizTiming.ts` — Pure `computeQuestionTiming()` countdown/overtime calculation.
-- `src/types/quiz.ts` — Single source of truth for shared TypeScript interfaces.
+  - `displayMode.ts` — `DisplayMode` validation, `site-display-mode` persistence, DOM & `theme-color` sync.
+- `src/types/`:
+  - `quiz.ts` — Core quiz, keep, and report interfaces.
+  - `search.ts` — Shared search index, query, ranking, and result contracts.
 - `src/data/sampleDecks.ts` — Preloaded authorial study decks (preserve content verbatim).
-- `tests/` — `run.mjs` (bundler/runner) and `regression.test.mjs` (16 automated tests).
+- `tests/` — `run.mjs` (bundler/runner) and `regression.test.mjs` (25 automated tests).
 - `docs/` — Deeper architecture, lifecycle, security/ADR, and setup documentation.
 
 ## 4. Architecture Boundaries & Invariants
@@ -48,6 +55,7 @@ Read this file before modifying `Quiz on Notes`. It is the authoritative enginee
 5. **AI response honesty:** Parse Gemini replies via `extractJSONString()` and validate expected schema via `parseAISynthesisResponse()`. Never fabricate positive feedback when JSON parsing fails.
 6. **Resource cleanup:** Always release `MediaStream` tracks (`audioManager.cancel()`), revoke `URL.createObjectURL()` handles, and clear intervals/timeouts on unmount.
 7. **BYOK security model:** There is no backend proxy. Never commit real `.env` keys; document referrer restrictions or a backend proxy before public hosting.
+8. **Search & theme invariants:** Use CSS variables (`--bg-*`, `--text-*`, `--accent-*`, `--border-*`, `--tag-*`) instead of hardcoded hex/pure black/white classes in components. Never index audio binary payloads or API keys in `searchService.ts`, and invalidate the affected search partition whenever decks, keeps, reports, or backups change.
 
 ## 5. Standard Commands
 ```bash

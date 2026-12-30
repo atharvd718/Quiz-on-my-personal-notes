@@ -52,7 +52,11 @@ flowchart LR
 
 | Module | Owns | Must NOT Own |
 | :--- | :--- | :--- |
-| `src/App.tsx` | Active tab state (`studio`, `quiz`, `vault`), `activeDeck`, `sessionReport`, toast timer queue, Settings modal visibility. | Direct `localStorage` serialization, quiz timer logic, audio recording. |
+| `src/App.tsx` | Active tab state (`studio`, `quiz`, `vault`), display mode state, lazy `SearchEngine` + partition sync, global search shortcuts (`Ctrl+K`/`Cmd+K`/`/`), `activeDeck`, `sessionReport`, toast timer queue, and modals. | Direct `localStorage` serialization, quiz timer logic, audio recording. |
+| `src/components/DisplayModeSwitcher.tsx` | Persistent `48×48px` display-mode trigger and accessible `role="radiogroup"` popover (`eye-protection`, `light`, `dark`). | Theme storage internals. |
+| `src/components/SearchModal.tsx` | Accessible global hybrid search dialog (scopes, recent searches, grouped results, highlights, focus trap, scroll lock, browser Back `popstate` dismissal). | Index construction or ranking logic. |
+| `src/services/searchService.ts` | Partition-cached `SearchEngine` (static app index + dynamic deck/question/keep/report slices), bounded fuzzy matcher, XSS-safe highlighter, recent searches. | UI state or indexing binary audio/API keys. |
+| `src/utils/displayMode.ts` | `DisplayMode` validation, `site-display-mode` persistence, DOM `data-theme` / `colorScheme` / `theme-color` sync. | React hooks. |
 | `src/components/StudioView.tsx` | External LLM JSON paste flow, Direct AI note-to-quiz form, saved deck gallery, sample deck loading. | JSON regex parsing, Gemini HTTP details. |
 | `src/components/QuizPlayer.tsx` | Per-question progression, `activeSeconds` ticker, pause stopwatch, anti-hint curtain, keyboard shortcuts, session report assembly. | Direct storage writes (delegates keep persistence to `VoiceKeepRecorder` and report persistence to `SessionSummary`). |
 | `src/components/VoiceKeepRecorder.tsx` | Modal recording UI, transcript editing, double-save guard, immediate audio blob + keep metadata persistence. | Long-lived object URL caches outside the modal. |
