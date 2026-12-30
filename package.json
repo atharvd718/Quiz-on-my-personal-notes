@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
+    "test": "node tests/run.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },
